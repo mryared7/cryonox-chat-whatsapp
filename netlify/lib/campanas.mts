@@ -19,7 +19,7 @@
 import { createHash } from "node:crypto";
 import { actualizar, leer, nueva, WAID_RE, type Conversacion, type MensajeWA } from "./conversacion.mts";
 import { alBajaCampana, altaDesdeCampana, alEnviarCampana, type FilaCampana } from "./crm.mts";
-import { ahoraMX, almacen, escribirJSON, esperar, telefono10, waDesdeTelefono } from "./util.mts";
+import { ahoraMX, almacen, escribirJSON, esperar, telefono10, waDesdeTelefono, waIdUnico } from "./util.mts";
 import type { Quien } from "./vendedores.mts";
 import { enviarPlantilla, enviarTexto } from "./whatsapp.mts";
 
@@ -37,7 +37,7 @@ export const PLANTILLAS: Record<ClavePlantilla, { titulo: string; porDefecto: st
     env: "PLANTILLA_CONTACTO",
     variable: "nombre",
     texto: (v) =>
-      `Hola ${v}, le saluda *Cryonox*, distribuidor de urea automotriz *Polar Blue DEF* en Puebla.
+      `Hola ${v}, le saluda *Cryonox*, distribuidor de urea automotriz (DEF) en Puebla.
 
 Surtimos urea para motores diésel con sistema SCR, equivalente a AdBlue®, con licencia API y norma ISO 22241. Hecha en México.
 
@@ -55,7 +55,7 @@ Surtimos urea para motores diésel con sistema SCR, equivalente a AdBlue®, con 
     env: "PLANTILLA_EMPRESA",
     variable: "empresa",
     texto: (v) =>
-      `Hola, equipo de ${v}. Les saluda *Cryonox*, distribuidor de urea automotriz *Polar Blue DEF* en Puebla.
+      `Hola, equipo de ${v}. Les saluda *Cryonox*, distribuidor de urea automotriz (DEF) en Puebla.
 
 Surtimos urea para motores diésel con sistema SCR, equivalente a AdBlue®, con licencia API y norma ISO 22241. Hecha en México.
 
@@ -298,7 +298,7 @@ export async function mandarPlantilla(
     variables: [v],
   });
   if (!r.ok) return r;
-  const waId = WAID_RE.test(r.waId) ? r.waId : waDesdeTelefono(tel);
+  const waId = waIdUnico(WAID_RE.test(r.waId) ? r.waId : waDesdeTelefono(tel));
   const ahora = new Date().toISOString();
   await actualizar(waId, (c) => {
     c = c || nueva(waId);
@@ -397,7 +397,7 @@ export async function alEstadoMensaje(msgId: string, status: string, error = "",
   const estado = ESTADO_MSG[status as keyof typeof ESTADO_MSG];
   if (!msgId || !estado) return;
   const ref = (await almacen().get(llaveWamid(msgId), { type: "json" }).catch(() => null)) as { waId: string; camp?: string } | null;
-  const waId = ref?.waId || recipient.replace(/\D/g, "");
+  const waId = ref?.waId || waIdUnico(recipient);
   if (waId && WAID_RE.test(waId)) {
     const rango: Record<string, number> = { enviado: 1, entregado: 2, leido: 3, fallido: 9 };
     await actualizar(waId, (c) => {

@@ -11,7 +11,7 @@
 import type { Config, Context } from "@netlify/functions";
 import { alContestar, alEstadoMensaje, darDeBaja, esNoMeInteresa } from "../../lib/campanas.mts";
 import { actualizar, agregarCliente, nueva, pausada, WAID_RE, type MensajeWA } from "../../lib/conversacion.mts";
-import { dispararRespuesta, secretoInterno, type Origen } from "../../lib/util.mts";
+import { dispararRespuesta, secretoInterno, waIdUnico, type Origen } from "../../lib/util.mts";
 import { firmaValida } from "../../lib/whatsapp.mts";
 
 export default async (req: Request, context: Context) => {
@@ -116,7 +116,7 @@ const iso = (ts: unknown) => {
   const n = Number(ts);
   return Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : new Date().toISOString();
 };
-const digitos = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+const digitos = (v: unknown) => waIdUnico(v);
 
 /** Texto legible de cualquier tipo de mensaje de WhatsApp. */
 export function describir(m: any): Pick<MensajeWA, "texto" | "tipo" | "mediaId" | "mime"> {
@@ -211,7 +211,11 @@ async function guardarEntrantes(v: any): Promise<{ waId: string; id: string }[]>
       baja = false;
       c = c || nueva(waId);
       const vistos = new Set(c.mensajes.map((x) => x.id).filter(Boolean));
-      const agregar = g.nuevos.filter((x) => !vistos.has(x.id));
+      // El mismo mensaje llega por los dos webhooks (eventos de Kapso y reenvío de Meta): se reconoce por su id
+      // y, por si acaso, por el mismo texto del cliente con la misma hora.
+      const igual = (x: MensajeWA) =>
+        c!.mensajes.some((y) => y.rol === "cliente" && y.texto === x.texto && Math.abs(Date.parse(y.ts) - Date.parse(x.ts)) <= 3000);
+      const agregar = g.nuevos.filter((x) => !vistos.has(x.id) && !igual(x));
       const nombre = nombres.get(waId);
       const otroOrigen = !!g.origen && JSON.stringify(g.origen) !== JSON.stringify(c.origen);
       if (!agregar.length && (!nombre || nombre === c.nombre) && !otroOrigen) return null;

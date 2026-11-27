@@ -1,6 +1,6 @@
 # WhatsApp con IA · Cryonox
 
-Sistema del WhatsApp de Cryonox (urea automotriz Polar Blue DEF, Puebla), hecho a partir del de Hyundai Camiones Puebla. Corre en Netlify y se conecta a WhatsApp a través de Kapso.
+Sistema del WhatsApp de Cryonox (urea automotriz DEF, Puebla), hecho a partir del de Hyundai Camiones Puebla. Corre en Netlify y se conecta a WhatsApp a través de Kapso.
 
 - **IA que contesta las 24 horas** (API de Claude, Opus 5.5 por defecto): resuelve dudas de la urea, califica al prospecto (giro, unidades diésel, litros al mes, presentación, municipio) y registra con folio las **cotizaciones**, los **pedidos**, el interés en un **tótem en consignación** y a quien quiere **hablar con un asesor**.
 - **Campañas:** se pega la lista de prospectos (de Excel), el sistema manda la plantilla de presentación con imagen, en lotes y con límite diario, y sigue cada envío: enviado, entregado, leído, contestó, baja o falló. Quien toca «Quiero precios» lo atiende la IA; quien toca «No me interesa» queda dado de baja y ya no recibe campañas.

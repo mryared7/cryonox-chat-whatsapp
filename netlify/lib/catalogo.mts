@@ -1,10 +1,11 @@
-// Lo que la IA sabe de la urea Polar Blue DEF y la lista de precios por volumen.
+// Lo que la IA sabe de la urea que distribuye Cryonox y la lista de precios por volumen.
+// Cryonox no menciona la marca del fabricante: el producto se presenta como la urea de Cryonox.
 // Edita este archivo cuando cambien los precios o las presentaciones, y vuelve a publicar.
 // Todo lo que no esté aquí, la IA no lo afirma: lo pasa al asesor.
 
 /** Información general del producto y del servicio (sin precios). */
-export const CATALOGO = `- *Producto:* urea automotriz *Polar Blue DEF* (Diesel Exhaust Fluid), solución de urea de alta pureza al 32.5 % en agua desmineralizada, para motores diésel con sistema SCR (reducción catalítica selectiva), que reduce las emisiones de óxidos de nitrógeno (NOx). Es el mismo tipo de producto que en Europa se vende como AdBlue® (marca registrada de la VDA alemana); Polar Blue DEF es equivalente, no es la marca AdBlue.
-- *Calidad:* licencia API 0230 vigente hasta el 31 de marzo de 2027 (se puede verificar en el directorio de API), cumple la norma ISO 22241 y DIN 70070. Hecha en México.
+export const CATALOGO = `- *Producto:* urea automotriz (DEF, Diesel Exhaust Fluid) que distribuye Cryonox: solución de urea de alta pureza al 32.5 % en agua desmineralizada, para motores diésel con sistema SCR (reducción catalítica selectiva), que reduce las emisiones de óxidos de nitrógeno (NOx). Es el mismo tipo de producto que en Europa se vende como AdBlue® (marca registrada de la VDA alemana); la de Cryonox es equivalente, no es la marca AdBlue.
+- *Calidad:* cuenta con licencia API, cumple la norma ISO 22241 y DIN 70070. Hecha en México. Si piden el número de licencia, la ficha técnica, el certificado de análisis o quién la fabrica, un asesor se los comparte: no menciones marcas de fabricante.
 - *Para quién:* flotillas y transportistas, talleres mecánicos, agencias de vehículos, maquinaria agrícola o de construcción con SCR, y particulares con camioneta o camión diésel.
 - *Presentaciones:*
   - *Garrafa de 20 L:* para talleres, pickups y unidades sueltas. Se carga a mano y se guarda en poco espacio.

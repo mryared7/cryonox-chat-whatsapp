@@ -3,7 +3,7 @@
 
 export const AGENCIA = {
   nombre: "Cryonox",
-  marca: "urea automotriz Polar Blue DEF",
+  marca: "urea automotriz (DEF)",
   direccion: "Blvd. Forjadores #1006, Col. Ampliación Momoxpan, San Pedro Cholula, Puebla, C.P. 72760",
   telefono: "221 422 7863",
   correo: "ventas@cryonox.mx",

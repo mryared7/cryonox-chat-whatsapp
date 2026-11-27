@@ -81,7 +81,7 @@ async function entra(waId: string, nombre: string, texto: string, referral?: obj
   await responder(waId, id, `http://localhost:${PORT}`, { esperaMs: 0 });
 }
 
-const ad = { source_type: "ad", source_id: "1", headline: "Chatea con nosotros", body: "Urea Polar Blue DEF con entrega en Puebla" };
+const ad = { source_type: "ad", source_id: "1", headline: "Chatea con nosotros", body: "Urea automotriz con entrega en Puebla" };
 await entra("5212221234567", "Juan P", "Hola, quiero info de la urea", ad);
 await entra("5212221234567", "Juan P", "Tengo 8 tractos, gastamos como 2 tambores al mes");
 await entra("5212221234567", "Juan P", "Llévenmela a Cuautlancingo, con factura. Soy Juan Pérez de Fletes Pérez");

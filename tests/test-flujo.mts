@@ -227,6 +227,9 @@ await prueba("horario y fechas", () => {
   assert.equal(util.horarioValido(domingo, "10:00"), false);
   assert.equal(util.horarioValido(util.sumarDias(util.ahoraMX().fecha, -1), "10:00"), false, "no un día que ya pasó");
   assert.equal(util.waDesdeTelefono("222 123 4567"), "522221234567");
+  assert.equal(util.waIdUnico("+52 222 123 4567"), "5212221234567");
+  assert.equal(util.waIdUnico("5212221234567"), "5212221234567");
+  assert.equal(util.waIdUnico("15551234567"), "15551234567");
 });
 
 await prueba("validar solicitudes", () => {
@@ -273,7 +276,7 @@ await prueba("mensaje desde un anuncio: guarda, recuerda el anuncio y arranca la
       id: "wamid.juan-1",
       type: "text",
       text: { body: "Hola, quiero información de la urea" },
-      referral: { source_type: "ad", source_id: "120248364182340438", headline: "Chatea con nosotros", body: "Urea Polar Blue DEF con entrega en Puebla", ctwa_clid: "abc" },
+      referral: { source_type: "ad", source_id: "120248364182340438", headline: "Chatea con nosotros", body: "Urea automotriz con entrega en Puebla", ctwa_clid: "abc" },
     },
   ]);
   const r = await post(p);
@@ -303,7 +306,7 @@ await prueba("la IA contesta: leído + escribiendo, contexto del anuncio y forma
   assert.equal(claudeReqs.length, 1);
   const sistema = claudeReqs[0].system.map((b: any) => b.text).join("\n");
   assert.match(sistema, /llegó desde un anuncio/);
-  assert.match(sistema, /Urea Polar Blue DEF con entrega en Puebla/);
+  assert.match(sistema, /Urea automotriz con entrega en Puebla/);
   assert.match(sistema, /primer mensaje de la conversación/);
   assert.ok(claudeReqs[0].system[0].cache_control, "el bloque fijo se cachea");
   assert.equal(claudeReqs[0].model, "claude-opus-5-5");
@@ -393,7 +396,7 @@ await prueba("al reanudar desde el panel, la IA ve lo que dijo el asesor", async
 await prueba("respuesta automática del anuncio: no pausa y la IA contesta lo que falta", async () => {
   const L = "5212381850731";
   await post(payloadMensajes(L, [{ id: "wamid.l-1", type: "text", text: { body: "¿Cuál es el precio de la urea?" }, referral: { source_type: "ad", headline: "Anuncio en estados" } }]));
-  await post(payloadEco(L, "wamid.l-auto", "Polar Blue DEF viene en garrafa, tambor, tote y granel, ¿cuánta urea usa al mes?", 3));
+  await post(payloadEco(L, "wamid.l-auto", "La urea viene en garrafa, tambor, tote y granel, ¿cuánta urea usa al mes?", 3));
   let c = (await conv.leer(L))!;
   assert.equal(c.mensajes.at(-1)!.auto, true);
   assert.ok(!conv.pausada(c));
@@ -702,6 +705,31 @@ await prueba("Kapso (formato de eventos): mensaje recibido con nota de voz trans
     ],
   });
   assert.equal((await conv.leer("5212226667777"))!.mensajes.length, 2);
+
+  // Caso real: Kapso manda el número como 52 + 10 dígitos y Meta como 521 + 10 dígitos, y la IA contestaba dos veces.
+  disparos = [];
+  const T = ts();
+  await enviarKapso("whatsapp.message.received", {
+    phone_number_id: "111222333",
+    conversation: { ...conversation, phone_number: "+52 222 555 1212" },
+    message: { id: "wamid.dup-1", timestamp: T, type: "text", from: "522225551212", text: { body: "Hola estoy interesado en urea" }, kapso: { direction: "inbound", origin: "cloud_api" } },
+  });
+  const crudo2 = JSON.stringify(payloadMensajes("5212225551212", [{ id: "wamid.dup-1", type: "text", text: { body: "Hola estoy interesado en urea" }, timestamp: T }], "Dup"));
+  await webhook(
+    new Request(`${SITIO}/api/whatsapp`, { method: "POST", headers: { "x-webhook-signature": createHmac("sha256", "clave-kapso").update(crudo2).digest("hex") }, body: crudo2 }),
+    {} as any,
+  );
+  assert.equal(await conv.leer("522225551212"), null, "no se abre una segunda conversación");
+  assert.equal((await conv.leer("5212225551212"))!.mensajes.length, 1);
+  assert.equal(disparos.length, 1, "la IA contesta una sola vez");
+  // Y si el mismo texto llega con otro id a la misma hora, tampoco se duplica.
+  await enviarKapso("whatsapp.message.received", {
+    phone_number_id: "111222333",
+    conversation,
+    message: { id: "kapso-otro-id", timestamp: T, type: "text", from: "5212225551212", text: { body: "Hola estoy interesado en urea" }, kapso: { direction: "inbound" } },
+  });
+  assert.equal((await conv.leer("5212225551212"))!.mensajes.length, 1);
+  assert.equal(disparos.length, 1);
   Object.assign(env, { WA_PROVEEDOR: "meta", WA_TOKEN: "EAAG-token" });
   delete env.WA_WEBHOOK_SECRET;
 });

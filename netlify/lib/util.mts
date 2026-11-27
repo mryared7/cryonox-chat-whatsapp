@@ -294,3 +294,13 @@ export function waDesdeTelefono(numero: string): string {
   const t = telefono10(numero);
   return t.length === 10 ? `52${t}` : t;
 }
+
+/**
+ * Número de WhatsApp en una sola forma. En México, Meta registra los celulares como 521 + 10 dígitos,
+ * pero algunos avisos (p. ej. los eventos de Kapso) los mandan como 52 + 10 dígitos: sin esto, el mismo
+ * cliente quedaba en dos conversaciones y la IA le contestaba dos veces.
+ */
+export function waIdUnico(v: unknown): string {
+  const d = String(v ?? "").replace(/\D/g, "");
+  return /^52\d{10}$/.test(d) ? `521${d.slice(2)}` : d;
+}
