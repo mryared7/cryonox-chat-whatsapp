@@ -44,7 +44,7 @@ Surtimos urea para motores diésel con sistema SCR, equivalente a AdBlue®, con 
 —————————
 
 *Presentaciones:* garrafa de 20 L, tambor de 200 L, tote de 1,000 L y granel.
-*Entrega:* en Puebla y municipios cercanos, o recoja en San Pedro Cholula.
+*Entrega:* en nuestras instalaciones de San Pedro Cholula o en su domicilio, según ubicación y cantidad.
 *Facturamos* y, para consumo continuo, instalamos un tótem en consignación en su patio o taller.
 
 ¿Le comparto precios para el volumen que maneja?`,
@@ -62,7 +62,7 @@ Surtimos urea para motores diésel con sistema SCR, equivalente a AdBlue®, con 
 —————————
 
 *Presentaciones:* garrafa de 20 L, tambor de 200 L, tote de 1,000 L y granel.
-*Entrega:* en Puebla y municipios cercanos, o recojan en San Pedro Cholula.
+*Entrega:* en nuestras instalaciones de San Pedro Cholula o en su domicilio, según ubicación y cantidad.
 *Facturamos* y, para consumo continuo, instalamos un tótem en consignación en su patio o taller.
 
 ¿Les compartimos precios para el volumen que manejan?`,
