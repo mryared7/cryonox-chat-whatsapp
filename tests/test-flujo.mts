@@ -246,6 +246,40 @@ await prueba("validar solicitudes", () => {
   assert.deepEqual(util.validarSolicitud({ tipo: "refacciones", nombre: "C", interes: "Balatas" }), { ok: false, motivo: "tipo" });
 });
 
+await prueba("solicitud con precio dado, pago y factura", () => {
+  const v = util.validarSolicitud({
+    tipo: "pedido",
+    nombre: "A",
+    interes: "5 tambores",
+    cotizado: "5 tambores × $4,071 = $20,355 + IVA ($23,611.80 con IVA)",
+    pago: "transferencia",
+    factura: "RFC XAXX010101000, Fletes SA de CV, CP 72760, régimen 601, uso por confirmar",
+  }) as any;
+  assert.equal(v.ok, true);
+  assert.deepEqual([v.datos.cotizado, v.datos.pago], ["5 tambores × $4,071 = $20,355 + IVA ($23,611.80 con IVA)", "transferencia"]);
+  assert.match(v.datos.factura, /^RFC XAXX010101000/);
+});
+
+await prueba("precios: escalones, IVA y totales calculados", async () => {
+  const cat = await import("../netlify/lib/catalogo.mts");
+  const { SYSTEM_PROMPT } = await import("../netlify/lib/prompt.mts");
+  const [garrafa, tambor, tote, granel] = cat.PRECIOS.presentaciones;
+  assert.equal(cat.hayPrecios(), true);
+  assert.deepEqual(cat.cotizar(garrafa, 9), { precio: 706, subtotal: 6354, total: 7370.64 });
+  assert.deepEqual(cat.cotizar(garrafa, 10), { precio: 618, subtotal: 6180, total: 7168.8 }, "10 garrafas ya es el segundo escalón");
+  assert.deepEqual(cat.cotizar(tambor, 5), { precio: 4071, subtotal: 20355, total: 23611.8 });
+  assert.deepEqual(cat.cotizar(tote, 1), { precio: 17491, subtotal: 17491, total: 20289.56 });
+  assert.deepEqual(cat.cotizar(granel, 2500), { precio: 14.95, subtotal: 37375, total: 43355 });
+  assert.equal(cat.cotizar(granel, 800), null, "granel desde 1,000 L");
+  assert.equal(cat.pesos(18548.4), "$18,548.40");
+  assert.match(SYSTEM_PROMPT, /3 a 9 tambores al mes: \$4,071 \+ IVA \(\$4,722\.36 con IVA\) · \$20\.36\/L \+ IVA/);
+  assert.match(SYSTEM_PROMPT, /5 = \$20,355 \+ IVA \(\$23,611\.80\)/);
+  assert.match(SYSTEM_PROMPT, /tarjeta, transferencia o efectivo/);
+  assert.match(SYSTEM_PROMPT, /constancia de situación fiscal/);
+  assert.match(SYSTEM_PROMPT, /tote vacío en buenas condiciones/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /polar|ecopolar|margen de|costo de compra/i);
+});
+
 await prueba("formato de WhatsApp", () => {
   const [t] = wa.formatoWhatsApp("Hola **Juan**\n## Opciones\n• EX8\n\n\n\nFin");
   assert.equal(t, "Hola *Juan*\n*Opciones*\n- EX8\n\nFin");

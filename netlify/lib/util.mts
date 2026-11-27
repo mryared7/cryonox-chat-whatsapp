@@ -136,6 +136,9 @@ export type Solicitud = {
   fecha: string;
   hora: string;
   resumen: string;
+  cotizado?: string; // precio o total que la IA le dio al cliente
+  pago?: string; // tarjeta, transferencia o efectivo
+  factura?: string; // "No requiere", constancia enviada o datos fiscales
   origen: Origen;
   vendedor?: string; // vendedor del prospecto en el CRM
   aviso?: { enviado: boolean; detalle?: string };
@@ -146,7 +149,7 @@ const corto = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+
 
 export type DatosSolicitud = Pick<
   Solicitud,
-  "tipo" | "area" | "nombre" | "empresa" | "interes" | "unidad" | "fecha" | "hora" | "resumen"
+  "tipo" | "area" | "nombre" | "empresa" | "interes" | "unidad" | "fecha" | "hora" | "resumen" | "cotizado" | "pago" | "factura"
 >;
 
 /** Convierte el marcador que escribió la IA en una solicitud válida, o explica qué falta. */
@@ -182,6 +185,9 @@ export function validarSolicitud(raw: any, now = new Date()): { ok: true; datos:
       fecha,
       hora,
       resumen: corto(raw.resumen, 300),
+      cotizado: corto(raw.cotizado, 240),
+      pago: corto(raw.pago, 40),
+      factura: corto(raw.factura, 300),
     },
   };
 }

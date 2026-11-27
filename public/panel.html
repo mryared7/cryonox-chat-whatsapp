@@ -668,6 +668,9 @@
         "<dt>WhatsApp</dt><dd>" + esc(telFmt(s.telefono)) + "</dd>" +
         (s.interes ? "<dt>Le interesa</dt><dd>" + esc(s.interes) + "</dd>" : "") +
         (s.unidad ? "<dt>Entrega</dt><dd>" + esc(s.unidad) + "</dd>" : "") +
+        (s.cotizado ? "<dt>Precio dado</dt><dd>" + esc(s.cotizado) + "</dd>" : "") +
+        (s.pago ? "<dt>Pago</dt><dd>" + esc(s.pago) + "</dd>" : "") +
+        (s.factura ? "<dt>Factura</dt><dd>" + esc(s.factura) + "</dd>" : "") +
         (s.resumen ? "<dt>Resumen</dt><dd>" + esc(s.resumen) + "</dd>" : "") +
         "<dt>Llegó por</dt><dd>" + esc(origenTxt(s.origen)) + "</dd>" +
         (s.vendedor ? "<dt>Le toca a</dt><dd>" + esc(nombreV(s.vendedor)) + "</dd>" : "") + "</dl>" +

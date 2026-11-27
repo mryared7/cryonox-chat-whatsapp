@@ -407,7 +407,7 @@ function aplicarWhatsApp(p: Prospecto, d: DesdeWhatsApp): void {
   if (d.sol) {
     if (!p.folios.includes(d.sol.folio)) p.folios.push(d.sol.folio);
     const cuando = d.sol.fecha ? ` el ${d.sol.fecha} a las ${d.sol.hora}` : "";
-    anotar(p, IA, `Solicitud ${d.sol.folio}: ${TIPOS[d.sol.tipo].texto}${cuando}${d.sol.interes ? ` · ${d.sol.interes}` : ""}.`);
+    anotar(p, IA, `Solicitud ${d.sol.folio}: ${TIPOS[d.sol.tipo].texto}${cuando}${d.sol.interes ? ` · ${d.sol.interes}` : ""}${d.sol.cotizado ? ` · ${d.sol.cotizado}` : ""}.`);
     // Si estaba perdido y vuelve a pedir algo, se reabre.
     if (p.etapa === "perdido") {
       p.etapa = "contactado";

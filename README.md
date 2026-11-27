@@ -13,7 +13,7 @@ Sistema del WhatsApp de Cryonox (urea automotriz DEF, Puebla), hecho a partir de
 | Archivo | Para qué sirve |
 |---|---|
 | `netlify/lib/prompt.mts` | **Las instrucciones de la IA.** Cómo habla, qué pregunta y cuándo pasa con un asesor. |
-| `netlify/lib/catalogo.mts` | **Lo que sabe de la urea y la lista de precios por escalón.** Mientras los precios estén vacíos, la IA no da precios y registra la cotización. |
+| `netlify/lib/catalogo.mts` | **Lo que sabe de la urea, condiciones de venta y la lista de precios por escalón (sin IVA).** La IA da estos precios, calcula consumo y totales (los más comunes ya van calculados). Un precio en 0 no lo da: lo confirma el asesor. |
 | `netlify/lib/agencia.mts` | Dirección, teléfono, horario, zonas de entrega y tipos de solicitud. |
 | `netlify/lib/campanas.mts` | **Las campañas:** texto de las dos plantillas, envío por lotes, límite diario, avisos de entrega, respuestas y bajas. |
 | `netlify/lib/vendedores.mts` | Los vendedores (Yared y Ricardo) y la entrada al panel con la clave de cada uno. |
@@ -95,7 +95,7 @@ Cada plantilla de marketing tiene costo en WhatsApp; la cuenta necesita un méto
 
 ## Cambiar lo que sabe la IA
 
-- **Precios:** llena `precio` en cada escalón de `PRECIOS` en `netlify/lib/catalogo.mts` (y `vigencia` y `notas`, p. ej. si incluyen IVA). Con los precios vacíos, la IA no da precios.
+- **Precios:** cambia `precio` (sin IVA) y `desde` en cada escalón de `PRECIOS` en `netlify/lib/catalogo.mts`, y `vigencia`. Los precios con IVA, por litro y los totales se calculan solos. Vigentes: escalera del 21 de noviembre de 2026.
 - **Producto, entrega y cuidados:** `CATALOGO` en el mismo archivo.
 - **Horario y zonas de entrega:** `netlify/lib/agencia.mts`.
 - **Forma de hablar y reglas:** `netlify/lib/prompt.mts`.

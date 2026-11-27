@@ -53,6 +53,9 @@ export function armarCorreo(s: Solicitud, panelUrl: string) {
   filas.push(["WhatsApp", telefonoBonito(s.waId)]);
   if (s.interes) filas.push(["Le interesa", s.interes]);
   if (s.unidad) filas.push(["Entrega", s.unidad]);
+  if (s.cotizado) filas.push(["Precio que se le dio", s.cotizado]);
+  if (s.pago) filas.push(["Forma de pago", s.pago]);
+  if (s.factura) filas.push(["Factura", s.factura]);
   if (s.resumen) filas.push(["Resumen", s.resumen]);
   filas.push(["Llegó por", origen]);
   if (s.vendedor) filas.push(["Vendedor asignado", nombreVendedor(s.vendedor)]);
