@@ -286,6 +286,12 @@
   .chip.e-baja{background:#D5DCE5;color:#4A5A6C}
   .chip.e-fallido{background:#FDE7EA;color:#A30D26}
   .chip.e-omitido{background:#F1F4F8;color:var(--sec)}
+  .chip.co-resp{background:#1F8A4C;color:#fff;font-weight:700}
+  .chip.co-tipo{background:#E3ECF7;color:#1D4E89}
+  .chip.co-auto{background:#F1F4F8;color:var(--sec)}
+  .card .resumen{font-size:15px;font-weight:700;line-height:1.35}
+  .card details summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--navy)}
+  .extracto{white-space:pre-wrap;font-size:13.5px;line-height:1.45;background:#F6F8FB;border-radius:10px;padding:10px 12px;max-height:280px;overflow:auto;margin:8px 0 0;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -320,6 +326,7 @@
       <button class="tab" role="tab" id="tCrm" aria-selected="false">Embudo</button>
       <button class="tab" role="tab" id="tConv" aria-selected="false">Conversaciones</button>
       <button class="tab" role="tab" id="tCamp" aria-selected="false">Campañas</button>
+      <button class="tab" role="tab" id="tCor" aria-selected="false">Correos <span class="badge cero" id="nCor">0</span></button>
     </div>
 
     <section id="pSol">
@@ -382,6 +389,20 @@
         <span class="meta" id="nConv"></span>
       </div>
       <div id="listaConv"></div>
+    </section>
+    <section id="pCor" hidden>
+      <div class="panelito" id="corConfig" hidden></div>
+      <div class="bar">
+        <div class="seg" id="fCor" aria-label="Qué correos ver">
+          <button type="button" data-v="pendiente" aria-pressed="true">Pendientes</button>
+          <button type="button" data-v="todos" aria-pressed="false">Todos</button>
+          <button type="button" data-v="auto" aria-pressed="false">Automáticos</button>
+        </div>
+        <button type="button" class="btn out" id="bCorRevisar">Revisar ahora</button>
+        <a class="btn out" href="https://mail.hostinger.com/" target="_blank" rel="noopener">Abrir el correo</a>
+        <span class="meta" id="corMeta"></span>
+      </div>
+      <div id="listaCor" class="grid"></div>
     </section>
     <section id="pCamp" hidden>
       <div class="kpis" id="kpisCamp"></div>
@@ -456,7 +477,7 @@
   // ---------- Versión del panel ----------
   // Debe coincidir con /panel-version.json (lo revisa la prueba). Si la app quedó abierta con una versión
   // vieja (por ejemplo en iPad, que la deja en memoria), se recarga sola al volver a ella.
-  var VERSION = "1.0.0", VERSION_FECHA = "26 nov 2026";
+  var VERSION = "1.1.0", VERSION_FECHA = "26 nov 2026";
   [].forEach.call(document.querySelectorAll(".verTxt"), function (el) { el.textContent = "Versión " + VERSION + " · " + VERSION_FECHA; });
   function ocupado() {
     var a = document.activeElement;
@@ -494,6 +515,7 @@
   var abierta = null;
   var focoFolio = (location.hash.match(/folio=([^&]+)/) || [])[1];
   focoFolio = focoFolio ? decodeURIComponent(focoFolio) : "";
+  var focoCorreo = Number((location.hash.match(/correo=(\d+)/) || [])[1]) || 0;
   var focoProspecto = (location.hash.match(/prospecto=([^&]+)/) || [])[1];
   focoProspecto = focoProspecto ? decodeURIComponent(focoProspecto) : "";
 
@@ -566,7 +588,9 @@
     var tab = "sol";
     try { tab = localStorage.getItem("cryonox-panel-tab") || "sol"; } catch (e) {}
     if (focoProspecto) { tab = "crm"; abrirProspecto(focoProspecto); focoProspecto = ""; }
+    if (focoCorreo) tab = "cor";
     if (tab !== "sol" && !focoFolio) verTab(tab);
+    if (tab !== "cor") cargarCorreos(true);
     if (focoFolio) {
       var s = datos.solicitudes.filter(function (x) { return x.folio === focoFolio; })[0];
       if (s && s.estado === "atendida") { filtro.estado = "todas"; marcarSeg("fEstado", "todas"); pintarSolicitudes(); }
@@ -609,16 +633,21 @@
     $("tCrm").setAttribute("aria-selected", cual === "crm");
     $("tConv").setAttribute("aria-selected", cual === "conv");
     $("tCamp").setAttribute("aria-selected", cual === "camp");
-    $("pSol").hidden = cual !== "sol"; $("pCrm").hidden = cual !== "crm"; $("pConv").hidden = cual !== "conv"; $("pCamp").hidden = cual !== "camp";
+    $("tCor").setAttribute("aria-selected", cual === "cor");
+    $("pSol").hidden = cual !== "sol"; $("pCrm").hidden = cual !== "crm"; $("pConv").hidden = cual !== "conv"; $("pCamp").hidden = cual !== "camp"; $("pCor").hidden = cual !== "cor";
     try { localStorage.setItem("cryonox-panel-tab", cual); } catch (e) {}
+    var tb = $({ sol: "tSol", crm: "tCrm", conv: "tConv", camp: "tCamp", cor: "tCor" }[cual]);
+    if (tb && tb.scrollIntoView) tb.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (cual === "conv") cargarConversaciones();
     if (cual === "crm") cargarCRM();
     if (cual === "camp") cargarCampanas();
+    if (cual === "cor") cargarCorreos();
   }
   $("tSol").addEventListener("click", function () { verTab("sol"); });
   $("tCrm").addEventListener("click", function () { verTab("crm"); });
   $("tConv").addEventListener("click", function () { verTab("conv"); });
   $("tCamp").addEventListener("click", function () { verTab("camp"); });
+  $("tCor").addEventListener("click", function () { verTab("cor"); });
   function marcarSeg(id, v) {
     Array.prototype.forEach.call($(id).querySelectorAll("button"), function (b) { b.setAttribute("aria-pressed", b.dataset.v === v); });
   }
@@ -1318,6 +1347,98 @@
   var PLANT_TXT = { auto: "Plantilla automática", contacto: "Plantilla con nombre", empresa: "Plantilla con empresa" };
   var camp = { lista: [], limiteDia: 0, enviadosHoy: 0, plantillas: [], filas: [], abierta: null, filtro: "" };
   function sumaC(k, claves) { return claves.reduce(function (t, e) { return t + (k[e] || 0); }, 0); }
+  // ---------- Correos del buzón de ventas ----------
+  var TIPOS_CORREO = { precio: "Pide precio", pedido: "Quiere comprar", interes: "Le interesa", duda: "Tiene una duda", no_interes: "No le interesa", automatico: "Automático", otro: "Otro" };
+  var cor = { lista: [], configurado: true, filtro: "pendiente", cargado: false };
+  function corPendiente(c) { return c.estado !== "atendido" && !c.automatico && !c.interno; }
+  function cargarCorreos(silencioso) {
+    if (!silencioso) $("corMeta").textContent = "Cargando…";
+    return api("?vista=correos").then(function (j) {
+      cor.lista = j.correos || []; cor.configurado = !!j.configurado; cor.buzon = j.buzon; cor.estado = j.estado; cor.cargado = true;
+      pintarCorreos();
+    }).catch(function (err) { $("corMeta").textContent = err.message; });
+  }
+  function pintarCorreos() {
+    var pend = cor.lista.filter(corPendiente).length;
+    $("nCor").textContent = pend; $("nCor").className = "badge" + (pend ? "" : " cero");
+    var e = cor.estado || {};
+    if (!cor.configurado) {
+      $("corConfig").hidden = false;
+      $("corConfig").innerHTML = "<h4>Falta conectar el buzón</h4><p class=\"ayuda\">Para avisar cuando contesten a " + esc(cor.buzon || "ventas@cryonox.mx") +
+        ", agrega en Netlify la variable <b>CORREO_API_TOKEN</b> con el token de la API de correo de Hostinger (Correos → cryonox.mx → Agentic Mail → API access) y vuelve a publicar.</p>";
+    } else if (e.error && (!e.revisado || e.errorTs > e.revisado)) {
+      $("corConfig").hidden = false;
+      $("corConfig").innerHTML = "<h4>No se pudo revisar el buzón</h4><p class=\"ayuda\">" + esc(e.error) + " · " + esc(cuandoCreado(e.errorTs)) + "</p>";
+    } else $("corConfig").hidden = true;
+    $("corMeta").textContent = cor.configurado
+      ? (cor.buzon || "") + (e.revisado ? " · revisado " + cuandoCreado(e.revisado) : " · todavía sin revisar") + " · cada 2 min"
+      : "";
+    if ($("pCor").hidden) return;
+    var lista = cor.lista.filter(function (c) {
+      if (cor.filtro === "pendiente") return corPendiente(c);
+      if (cor.filtro === "auto") return c.automatico || c.interno;
+      return !c.automatico;
+    });
+    if (!lista.length) {
+      var vacio = !cor.configurado ? "Cuando conectes el buzón, aquí aparecen los correos que lleguen."
+        : cor.filtro === "pendiente" ? "No hay correos pendientes." : "No hay correos todavía. Solo se avisan los que lleguen desde que se conectó el buzón.";
+      $("listaCor").innerHTML = '<div class="vacio" style="grid-column:1/-1">' + esc(vacio) + "</div>";
+      return;
+    }
+    $("listaCor").innerHTML = lista.map(function (c) {
+      var atendido = c.estado === "atendido";
+      var quien = c.de.nombre || c.de.correo || "Sin remitente";
+      var asunto = c.asunto || "";
+      var re = /^\s*re\s*:/i.test(asunto) ? asunto : "Re: " + asunto;
+      var chips = (c.respuesta ? '<span class="chip co-resp">Contestó</span>' : '<span class="chip">Correo nuevo</span>') +
+        (c.automatico ? '<span class="chip co-auto">Automático</span>' : c.interno ? '<span class="chip co-auto">Interno</span>' : (c.tipo && c.tipo !== "otro" ? '<span class="chip co-tipo">' + esc(TIPOS_CORREO[c.tipo] || c.tipo) + "</span>" : "")) +
+        (c.adjuntos ? '<span class="chip">' + c.adjuntos + (c.adjuntos === 1 ? " adjunto" : " adjuntos") + "</span>" : "");
+      var aviso = c.push ? (c.push.enviados ? "Aviso push a " + c.push.enviados + (c.push.enviados === 1 ? " celular" : " celulares") : "Sin celulares con avisos push") : "";
+      if (atendido && c.atendidoPor) aviso = (aviso ? aviso + " · " : "") + "Atendido por " + c.atendidoPor + (c.atendido ? " " + cuandoCreado(c.atendido) : "");
+      return '<article class="card' + (atendido ? " atendida" : "") + (c.uid === focoCorreo ? " foco" : "") + '" id="cor-' + c.uid + '">' +
+        '<div class="r1"><span class="folio">' + esc(cuandoCreado(c.recibido)) + '</span><span class="estado">' + (atendido ? "Atendido" : "Pendiente") + "</span></div>" +
+        "<h3>" + esc(quien) + "</h3>" +
+        "<div>" + chips + "</div>" +
+        (c.resumen ? '<div class="resumen">' + esc(c.resumen) + "</div>" : "") +
+        "<dl>" + (c.de.correo ? "<dt>Correo</dt><dd>" + esc(c.de.correo) + "</dd>" : "") +
+        "<dt>Asunto</dt><dd>" + esc(asunto || "(sin asunto)") + "</dd></dl>" +
+        (c.extracto ? "<details><summary>Ver lo que escribió</summary><div class=\"extracto\">" + esc(c.extracto) + "</div></details>" : "") +
+        (aviso ? '<div class="aviso">' + esc(aviso) + "</div>" : "") +
+        '<div class="acts">' +
+        (c.de.correo ? '<a class="btn prim" href="mailto:' + encodeURIComponent(c.de.correo).replace(/%40/g, "@") + "?subject=" + encodeURIComponent(re) + '">Contestar</a>' : "") +
+        '<button type="button" class="btn out" data-cor="' + c.uid + '" data-estado="' + (atendido ? "pendiente" : "atendido") + '">' + (atendido ? "Volver a pendiente" : "Marcar atendido") + "</button>" +
+        "</div></article>";
+    }).join("");
+    if (focoCorreo) {
+      var el = $("cor-" + focoCorreo);
+      if (el) { el.scrollIntoView({ block: "center" }); focoCorreo = 0; }
+    }
+  }
+  $("fCor").addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; cor.filtro = b.dataset.v; marcarSeg("fCor", b.dataset.v); pintarCorreos(); });
+  $("listaCor").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-cor]");
+    if (!b) return;
+    b.disabled = true;
+    post({ accion: "correo-estado", uid: Number(b.dataset.cor), estado: b.dataset.estado }).then(function (j) {
+      cor.lista = cor.lista.map(function (c) { return c.uid === j.correo.uid ? j.correo : c; });
+      pintarCorreos();
+    }).catch(function (err) { b.disabled = false; $("corMeta").textContent = err.message; });
+  });
+  $("bCorRevisar").addEventListener("click", function () {
+    var b = $("bCorRevisar");
+    b.disabled = true; $("corMeta").textContent = "Revisando el buzón…";
+    post({ accion: "correo-revisar" }).then(function () {
+      setTimeout(function () { cargarCorreos(true).then(function () { b.disabled = false; }); }, 6000);
+    }).catch(function (err) { b.disabled = false; $("corMeta").textContent = err.message; });
+  });
+  var corTick = 0;
+  setInterval(function () {
+    if (!pass || $("vApp").hidden || document.hidden) return;
+    corTick++;
+    // En la pestaña se actualiza cada minuto; fuera de ella, el contador cada 3 minutos.
+    if (!$("pCor").hidden || (cor.cargado && corTick % 3 === 0)) cargarCorreos(true);
+  }, 60000);
+
   function cargarCampanas(silencioso) {
     if (!silencioso) $("campMeta").textContent = "Cargando…";
     return api("?vista=campanas").then(function (j) {
@@ -1529,10 +1650,13 @@
       if (d.tipo === "abrir") {
         var mp = String(d.url || "").match(/prospecto=([^&]+)/);
         if (mp) { verTab("crm"); abrirProspecto(decodeURIComponent(mp[1])); return; }
+        var mc = String(d.url || "").match(/correo=(\d+)/);
+        if (mc) { focoCorreo = Number(mc[1]); verTab("cor"); return; }
         var m = String(d.url || "").match(/folio=([^&]+)/);
         if (m) focoFolio = decodeURIComponent(m[1]);
         verTab("sol");
       }
+      if (d.tipo === "nueva-solicitud" && /^correo-/.test(d.folio || "")) { cargarCorreos(true); return; }
       if (d.tipo === "nueva-solicitud" || d.tipo === "abrir") api("?vista=solicitudes&dias=30").then(pintarSolicitudes).catch(function () {});
     });
   }

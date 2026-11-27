@@ -1,0 +1,237 @@
+// Pruebas de los avisos de correo (API de correo de Hostinger y Claude simulados, Blobs local).
+// Ejecutar: node --experimental-strip-types tests/test-correo.mts
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BlobsServer } from "@netlify/blobs/server";
+
+const blobs = new BlobsServer({ directory: mkdtempSync(join(tmpdir(), "blobs-correo-")), token: "tok" });
+const { port } = await blobs.start();
+const blobsCtx = Buffer.from(
+  JSON.stringify({ siteID: "local", token: "tok", edgeURL: `http://localhost:${port}`, uncachedEdgeURL: `http://localhost:${port}` }),
+).toString("base64");
+process.env.NETLIFY_BLOBS_CONTEXT = blobsCtx;
+
+const env: Record<string, string> = {
+  ANTHROPIC_API_KEY: "sk-test",
+  PANEL_PASSWORD: "clave-larga-de-prueba",
+  CORREO_API_TOKEN: "mail-token",
+  CLAUDE_REINTENTO_MS: "10",
+  NETLIFY_BLOBS_CONTEXT: blobsCtx,
+};
+(globalThis as any).Netlify = { env: { get: (k: string) => env[k] } };
+
+const SITIO = "https://cryonox-chat.netlify.app";
+const API = "https://api.mail.hostinger.com/api/v1";
+
+// ---------- Buzón y Claude simulados ----------
+type Msg = { uid: number; unseen: boolean; from: { name: string; address: string }; subject: string; inReplyTo: string | null; date: string; texto: string; attachments?: unknown[] };
+let bandeja: Msg[] = [];
+let parches: { uid: number; body: any }[] = [];
+let claudeReqs: any[] = [];
+let autorizaciones: string[] = [];
+const realFetch = globalThis.fetch;
+
+(globalThis as any).fetch = async (input: any, init: any = {}) => {
+  const url = String(input);
+  const metodo = init.method || "GET";
+  if (url.startsWith(API)) {
+    autorizaciones.push(String(init.headers?.authorization || ""));
+    const ruta = url.slice(API.length);
+    if (ruta === "/me") {
+      return Response.json({
+        data: { orderResourceId: "OR1", mailboxes: [{ resourceId: "AC1", address: "ventas@cryonox.mx" }, { resourceId: "AC2", address: "yared@cryonox.mx" }] },
+      });
+    }
+    let m = ruta.match(/^\/mailboxes\/AC1\/folders\/INBOX\/messages\?(.*)$/);
+    if (m && metodo === "GET") {
+      const q = new URLSearchParams(m[1]);
+      assert.equal(q.get("sort"), "-uid");
+      const data = [...bandeja]
+        .sort((a, b) => b.uid - a.uid)
+        .slice(0, Number(q.get("perPage")))
+        .map(({ texto, ...x }) => ({ path: "INBOX", flags: x.unseen ? [] : ["\\Seen"], size: 100, to: [], cc: [], bcc: [], messageId: `<${x.uid}@x>`, attachments: [], ...x }));
+      return Response.json({ data, pagination: { page: 1, perPage: 30, total: data.length, totalPages: 1 } });
+    }
+    m = ruta.match(/^\/mailboxes\/AC1\/folders\/INBOX\/messages\/(\d+)\/text$/);
+    if (m) {
+      const x = bandeja.find((b) => b.uid === Number(m![1]));
+      return x ? Response.json({ data: { text: x.texto, html: "" } }) : Response.json({ error: "No", code: "ERR_MESSAGE_NOT_FOUND" }, { status: 404 });
+    }
+    m = ruta.match(/^\/mailboxes\/AC1\/folders\/INBOX\/messages\/(\d+)$/);
+    if (m && metodo === "PATCH") {
+      parches.push({ uid: Number(m[1]), body: JSON.parse(init.body) });
+      return Response.json({ data: {} });
+    }
+    return Response.json({ error: "Ruta no simulada", code: "ERR" }, { status: 404 });
+  }
+  if (url.startsWith("https://api.anthropic.com/")) {
+    const body = JSON.parse(init.body);
+    claudeReqs.push(body);
+    const t = String(body.messages.at(-1).content);
+    const salida = t.includes("cuánto cuestan")
+      ? '{"resumen":"Pide precio de 4 tambores al mes para 6 tractos; quiere factura.","tipo":"precio"}'
+      : t.includes("no nos interesa")
+        ? '{"resumen":"No le interesa por ahora.","tipo":"no_interes"}'
+        : '{"resumen":"Pide información.","tipo":"interes"}';
+    return Response.json({ content: [{ type: "text", text: salida }], stop_reason: "end_turn", usage: { input_tokens: 400, output_tokens: 30 } });
+  }
+  return realFetch(input, init);
+};
+
+const correo = await import("../netlify/lib/correo.mts");
+const panel = (await import("../netlify/functions/panel/panel.mts")).default;
+
+let pushes: { title: string; body: string; url: string; tag: string }[] = [];
+const push = async (c: any) => {
+  pushes.push(c);
+  return { enviados: 1, fallidos: 0, dispositivos: 1 };
+};
+
+let ok = 0;
+async function prueba(nombre: string, fn: () => unknown | Promise<unknown>) {
+  try {
+    await fn();
+    ok++;
+    console.log(`✓ ${nombre}`);
+  } catch (err) {
+    console.error(`✗ ${nombre}`);
+    console.error(err);
+    process.exitCode = 1;
+  }
+}
+
+async function apiPanel(qs: string, body?: unknown) {
+  const req = new Request(`${SITIO}/api/panel${qs}`, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: `Bearer ${env.PANEL_PASSWORD}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const r = await panel(req, { site: { url: SITIO } } as any);
+  return { status: r.status, json: (await r.json()) as any };
+}
+
+const hace = (min: number) => new Date(Date.now() - min * 60000).toISOString();
+
+// ---------- Pruebas ----------
+
+await prueba("limpiar el cuerpo: quita el correo citado (Gmail, Outlook) y usa el HTML si no hay texto", () => {
+  const gmail = "Buenas tardes, ¿cuánto cuestan?\n\nSaludos\nPedro\n\nEl jue, 26 nov 2026 a las 10:00, Cryonox <ventas@cryonox.mx> escribió:\n> Hola Pedro\n> le saluda Cryonox";
+  assert.equal(correo.limpiarCuerpo(gmail), "Buenas tardes, ¿cuánto cuestan?\n\nSaludos\nPedro");
+  const outlook = "Me interesa, llámenme.\r\n\r\nDe: Cryonox <ventas@cryonox.mx>\r\nEnviado: jueves, 26 de noviembre de 2026 10:00\r\nPara: Pedro";
+  assert.equal(correo.limpiarCuerpo(outlook), "Me interesa, llámenme.");
+  assert.equal(correo.limpiarCuerpo("", "<p>Hola&nbsp;equipo</p><p>Quiero <b>2 totes</b></p>"), "Hola equipo\nQuiero 2 totes");
+  assert.equal(correo.limpiarCuerpo("Ok\n-----Mensaje original-----\nDe: x"), "Ok");
+});
+
+await prueba("detecta correos automáticos por remitente o asunto", () => {
+  assert.equal(correo.esAutomatico("mailer-daemon@googlemail.com", "Delivery Status Notification (Failure)"), true);
+  assert.equal(correo.esAutomatico("pedro@fletes.mx", "Respuesta automática: Presentación Cryonox"), true);
+  assert.equal(correo.esAutomatico("no-reply@banco.mx", "Su estado de cuenta"), true);
+  assert.equal(correo.esAutomatico("pedro@fletes.mx", "Re: Urea para su flotilla"), false);
+});
+
+await prueba("primera revisión: toma el último correo como punto de partida y no avisa de los viejos", async () => {
+  bandeja = [
+    { uid: 10, unseen: false, from: { name: "Viejo", address: "viejo@x.mx" }, subject: "Hola", inReplyTo: null, date: hace(600), texto: "viejo" },
+    { uid: 11, unseen: true, from: { name: "Viejo 2", address: "viejo2@x.mx" }, subject: "Hola", inReplyTo: null, date: hace(500), texto: "viejo" },
+  ];
+  const r = await correo.revisarCorreo(SITIO, { push });
+  assert.deepEqual(r, { nuevos: 0, primeraVez: true });
+  assert.equal(pushes.length, 0);
+  const e = await correo.leerEstadoCorreo();
+  assert.deepEqual([e?.ultimoUid, e?.buzonId, e?.buzon], [11, "AC1", "ventas@cryonox.mx"]);
+  assert.ok(autorizaciones.every((a) => a === "Bearer mail-token"));
+});
+
+await prueba("correos nuevos: avisa de las respuestas de prospectos con resumen; no de automáticos ni internos", async () => {
+  bandeja.push(
+    {
+      uid: 12,
+      unseen: true,
+      from: { name: "Pedro Ruiz", address: "Pedro@FletesRuiz.mx" },
+      subject: "RE: Urea automotriz para su flotilla",
+      inReplyTo: "<presentacion@cryonox.mx>",
+      date: hace(5),
+      texto: "Buen día, ¿cuánto cuestan 4 tambores al mes? Tenemos 6 tractos. Requiero factura.\n\nEl jue, 26 nov 2026 a las 10:00, Cryonox <ventas@cryonox.mx> escribió:\n> Le saluda Cryonox",
+      attachments: [{}],
+    },
+    { uid: 13, unseen: true, from: { name: "Ana", address: "ana@transportes.mx" }, subject: "Respuesta automática: Urea automotriz", inReplyTo: "<x>", date: hace(4), texto: "Estoy de vacaciones" },
+    { uid: 14, unseen: false, from: { name: "Ricardo", address: "ricardo@cryonox.mx" }, subject: "Lista de prospectos", inReplyTo: null, date: hace(3), texto: "Te paso la lista" },
+    { uid: 15, unseen: false, from: { name: "", address: "compras@agro.mx" }, subject: "Urea", inReplyTo: null, date: hace(2), texto: "Gracias, por ahora no nos interesa." },
+  );
+  claudeReqs = [];
+  const r = await correo.revisarCorreo(SITIO, { push });
+  assert.deepEqual(r, { nuevos: 4 });
+  assert.equal(claudeReqs.length, 2, "solo se resumen los correos de personas de fuera");
+  assert.match(claudeReqs[0].messages[0].content, /¿cuánto cuestan 4 tambores/);
+  assert.doesNotMatch(claudeReqs[0].messages[0].content, /Le saluda Cryonox/, "sin el correo citado");
+  assert.deepEqual(
+    pushes.map((p) => [p.title, p.tag]),
+    [
+      ["Contestó por correo: Pedro Ruiz", "correo-12"],
+      ["Correo nuevo: compras@agro.mx", "correo-15"],
+    ],
+  );
+  assert.equal(pushes[0].body, "Pide precio de 4 tambores al mes para 6 tractos; quiere factura. · Asunto: RE: Urea automotriz para su flotilla");
+  assert.equal(pushes[0].url, `${SITIO}/panel#correo=12`);
+  assert.deepEqual(parches, [{ uid: 12, body: { removeFlags: ["\\Seen"] } }, { uid: 13, body: { removeFlags: ["\\Seen"] } }], "los no leídos se quedan como no leídos");
+
+  const lista = await correo.listarCorreos();
+  assert.deepEqual(lista.map((c) => c.uid), [15, 14, 13, 12]);
+  const c12 = lista.find((c) => c.uid === 12)!;
+  assert.deepEqual(
+    [c12.de, c12.respuesta, c12.tipo, c12.estado, c12.adjuntos, c12.extracto],
+    [{ nombre: "Pedro Ruiz", correo: "pedro@fletesruiz.mx" }, true, "precio", "pendiente", 1, "Buen día, ¿cuánto cuestan 4 tambores al mes? Tenemos 6 tractos. Requiero factura."],
+  );
+  const c13 = lista.find((c) => c.uid === 13)!;
+  assert.deepEqual([c13.automatico, c13.estado, c13.tipo, c13.push], [true, "atendido", "automatico", undefined]);
+  const c14 = lista.find((c) => c.uid === 14)!;
+  assert.deepEqual([c14.interno, c14.estado, c14.push], [true, "atendido", undefined]);
+  assert.equal(lista.find((c) => c.uid === 15)!.tipo, "no_interes");
+  assert.equal((await correo.leerEstadoCorreo())?.ultimoUid, 15);
+});
+
+// Nota: el servidor local de Blobs no hace atómicas las escrituras condicionales, así que aquí no se prueba
+// que dos revisiones simultáneas avisen una sola vez (en Netlify sí lo garantiza la ETag).
+await prueba("sin correos nuevos no avisa otra vez; el siguiente correo avisa una sola vez", async () => {
+  pushes = [];
+  assert.deepEqual(await correo.revisarCorreo(SITIO, { push }), { nuevos: 0 });
+  assert.equal(pushes.length, 0);
+  bandeja.push({ uid: 16, unseen: false, from: { name: "Luis", address: "luis@taller.mx" }, subject: "Información", inReplyTo: null, date: hace(1), texto: "Quiero información" });
+  assert.deepEqual(await correo.revisarCorreo(SITIO, { push }), { nuevos: 1 });
+  assert.deepEqual(await correo.revisarCorreo(SITIO, { push }), { nuevos: 0 });
+  assert.equal(pushes.length, 1);
+});
+
+await prueba("si el token no ve el buzón, guarda el error y no mueve el punto de partida", async () => {
+  env.CORREO_BUZON = "compras@cryonox.mx";
+  await assert.rejects(correo.revisarCorreo(SITIO, { push }), /no tiene acceso a compras@cryonox\.mx/);
+  delete env.CORREO_BUZON;
+  const e = await correo.leerEstadoCorreo();
+  assert.match(e?.error || "", /buzones del token: ventas@cryonox\.mx, yared@cryonox\.mx/);
+  assert.equal(e?.ultimoUid, 16);
+  await correo.revisarCorreo(SITIO, { push });
+  assert.equal((await correo.leerEstadoCorreo())?.error, undefined, "la siguiente revisión correcta borra el error");
+});
+
+await prueba("panel: lista de correos, marcar atendido y revisar ahora", async () => {
+  const v = await apiPanel("?vista=correos");
+  assert.equal(v.status, 200);
+  assert.deepEqual([v.json.configurado, v.json.buzon, v.json.correos.length], [true, "ventas@cryonox.mx", 5]);
+  const m = await apiPanel("", { accion: "correo-estado", uid: 12, estado: "atendido" });
+  assert.equal(m.status, 200);
+  assert.deepEqual([m.json.correo.estado, m.json.correo.atendidoPor], ["atendido", "Equipo"]);
+  const p = await apiPanel("", { accion: "correo-estado", uid: 12, estado: "pendiente" });
+  assert.deepEqual([p.json.correo.estado, p.json.correo.atendidoPor], ["pendiente", undefined]);
+  assert.equal((await apiPanel("", { accion: "correo-estado", uid: 999, estado: "atendido" })).status, 404);
+  assert.equal((await apiPanel("", { accion: "correo-estado", uid: 12, estado: "borrar" })).status, 400);
+  delete env.CORREO_API_TOKEN;
+  assert.equal((await apiPanel("", { accion: "correo-revisar" })).status, 400);
+  assert.equal((await apiPanel("?vista=correos")).json.configurado, false);
+  env.CORREO_API_TOKEN = "mail-token";
+});
+
+await blobs.stop();
+console.log(`\n${ok} pruebas OK`);

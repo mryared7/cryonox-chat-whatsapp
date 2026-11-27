@@ -26,6 +26,7 @@ import {
   resumenCampana,
 } from "../../lib/campanas.mts";
 import { MODELO_DEFAULT } from "../../lib/claude.mts";
+import { buzonCorreo, correoConfigurado, dispararRevisionCorreo, leerEstadoCorreo, listarCorreos, marcarCorreo } from "../../lib/correo.mts";
 import { actualizar, leer, nueva, pendientes, resumen, WAID_RE } from "../../lib/conversacion.mts";
 import { accionCRM, alMarcar, alResultado, calificar, ID_RE, leerProspecto, vistaCRM } from "../../lib/crm.mts";
 import { conversacionesSinResponder, esperandoDesde } from "../../lib/pantalla.mts";
@@ -76,6 +77,21 @@ export default async (req: Request, context: Context) => {
     if (req.method === "POST") {
       const body = ((await req.json().catch(() => null)) || {}) as Record<string, any>;
       const accion = body.accion;
+
+      // ----- Correos del buzón de ventas -----
+      if (accion === "correo-estado") {
+        const uid = Number(body.uid);
+        const estado = body.estado === "atendido" ? "atendido" : body.estado === "pendiente" ? "pendiente" : null;
+        if (!estado) return json({ error: "Estado inválido" }, 400);
+        const correo = await marcarCorreo(uid, estado, quien.nombre);
+        if (!correo) return json({ error: "No existe el correo" }, 404);
+        return json({ ok: true, correo });
+      }
+      if (accion === "correo-revisar") {
+        if (!correoConfigurado()) return json({ error: "Falta configurar CORREO_API_TOKEN en Netlify" }, 400);
+        const ok = await dispararRevisionCorreo(url.origin, await secretoInterno());
+        return ok ? json({ ok: true }) : json({ error: "No se pudo arrancar la revisión" }, 502);
+      }
 
       // ----- Avisos push -----
       if (accion === "push-alta") {
@@ -329,6 +345,15 @@ export default async (req: Request, context: Context) => {
         webhook: `${sitio}/api/whatsapp`,
         yo: quien,
         clavesVendedores: clavesVendedores().size,
+      });
+    }
+
+    if (vista === "correos") {
+      return json({
+        configurado: correoConfigurado(),
+        buzon: buzonCorreo(),
+        estado: await leerEstadoCorreo(),
+        correos: await listarCorreos(100),
       });
     }
 

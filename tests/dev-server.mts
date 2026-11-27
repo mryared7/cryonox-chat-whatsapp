@@ -29,6 +29,7 @@ const ENV: Record<string, string> = {
   WA_APP_SECRET: "app",
   NETLIFY_BLOBS_CONTEXT: blobsCtx,
   IA_RESPUESTA_SEG: "0", // los datos de ejemplo se crean sin la espera de ritmo natural
+  CORREO_API_TOKEN: "local", // los correos de ejemplo se guardan directo; «Revisar ahora» no llega a Hostinger
 };
 (globalThis as any).Netlify = { env: { get: (k: string) => ENV[k] } };
 
@@ -137,6 +138,21 @@ if (c1.ok) {
   await responder(d1.waId!, idB, `http://localhost:${PORT}`, { esperaMs: 0 });
   await entra(d1.waId!, "Mario", "Somos taller, usamos unas 15 garrafas al mes");
   await boton(d3.waId!, "Rosa", "No me interesa");
+}
+
+// ---------- Correos de ejemplo ----------
+{
+  const store = util.almacen();
+  const hace = (min: number) => new Date(Date.now() - min * 60000).toISOString();
+  await store.setJSON("correo/estado", { ultimoUid: 104, buzonId: "AC1", buzon: "ventas@cryonox.mx", revisado: hace(1) });
+  const base = { adjuntos: 0, automatico: false, interno: false, estado: "pendiente" };
+  const ejemplos = [
+    { ...base, uid: 101, recibido: hace(180), de: { nombre: "Laura Méndez", correo: "compras@agrotlax.mx" }, asunto: "Re: Urea automotriz para su flotilla", respuesta: true, tipo: "interes", resumen: "Le interesa; pide que le llamen el lunes para ver consumo de 3 tractores.", extracto: "Hola, sí nos interesa. ¿Me pueden llamar el lunes? Tenemos 3 tractores con SCR.\n\nLaura Méndez\nCompras · Agro Tlaxcala", estado: "atendido", atendido: hace(60), atendidoPor: "Yared" },
+    { ...base, uid: 102, recibido: hace(95), de: { nombre: "", correo: "mailer-daemon@googlemail.com" }, asunto: "Delivery Status Notification (Failure)", respuesta: false, automatico: true, tipo: "automatico", resumen: "", extracto: "", estado: "atendido" },
+    { ...base, uid: 103, recibido: hace(40), de: { nombre: "Ing. Pedro Ruiz", correo: "pruiz@fletesruiz.mx" }, asunto: "RE: Urea automotriz para su flotilla", respuesta: true, tipo: "precio", adjuntos: 1, resumen: "Pide precio de 4 tambores al mes para 6 tractos; quiere factura.", extracto: "Buen día, ¿cuánto cuestan 4 tambores al mes? Tenemos 6 tractos. Requiero factura, les adjunto la constancia.\n\nSaludos\nPedro Ruiz", push: { enviados: 2, fallidos: 0, dispositivos: 2 } },
+    { ...base, uid: 104, recibido: hace(6), de: { nombre: "Transportes del Valle", correo: "logistica@tdvalle.com.mx" }, asunto: "Información urea DEF", respuesta: false, tipo: "pedido", resumen: "Quiere 2 totes esta semana con entrega en Cuautlancingo.", extracto: "Necesitamos 2 totes esta semana, entrega en nuestro patio de Cuautlancingo. ¿Tienen existencia?", push: { enviados: 2, fallidos: 0, dispositivos: 2 } },
+  ];
+  for (const c of ejemplos) await store.setJSON(`correo/m/${String(c.uid).padStart(10, "0")}`, c);
 }
 
 // ---------- Servidor ----------

@@ -7,6 +7,7 @@ Sistema del WhatsApp de Cryonox (urea automotriz DEF, Puebla), hecho a partir de
 - **Contestar desde el panel:** el número de Cryonox está conectado a Kapso solo por la API (sin la app de WhatsApp Business), así que el equipo escribe desde el panel. Si pasaron más de 24 horas desde el último mensaje del cliente, WhatsApp solo deja mandarle la plantilla, y el panel lo indica.
 - **Embudo (CRM):** cada conversación y cada contacto de una campaña es un prospecto, se asigna por turno (Yared → Ricardo) cuando contesta y avanza por etapas: Identificado → Contactado → Calificado → Cotización → Pedido → Cliente / Perdido.
 - **Avisos push** al celular de cada vendedor (y correo solo si la IA falla).
+- **Correos:** revisa el buzón ventas@cryonox.mx cada 2 minutos; cuando un prospecto contesta (o escribe), manda un push con un resumen de una línea hecho por la IA y lo muestra en la pestaña Correos. No contesta correos ni los marca como leídos; los automáticos (fuera de la oficina, rebotes) y los internos no avisan.
 
 ## Qué hay en esta carpeta
 
@@ -69,6 +70,8 @@ En Netlify → Project configuration → Environment variables, con alcance *Fun
 | `IA_PAUSA_HORAS` | Opcional. Horas que la IA se calla en un chat cuando un asesor escribe desde el panel (por defecto 12). |
 | `IA_RESPUESTA_SEG` | Opcional. Segundos mínimos antes de que conteste la IA (por defecto 15). |
 | `IA_ACTIVA` | Opcional. `false` apaga la IA sin entrar al panel. |
+| `CORREO_API_TOKEN` | Para los avisos de correo: token de la API de correo de Hostinger (hPanel → Correos → cryonox.mx → Agentic Mail → API access), con acceso al buzón de ventas (secreto). Sin él, la pestaña Correos dice qué falta. |
+| `CORREO_BUZON` | Opcional. Buzón que se vigila (por defecto `ventas@cryonox.mx`). |
 
 Después: Deploys → Trigger deploy. Al entrar al panel, un recuadro amarillo dice qué variable falta.
 
@@ -93,6 +96,12 @@ La dirección es `https://TU-PROYECTO.netlify.app/api/whatsapp` (también aparec
 
 Cada plantilla de marketing tiene costo en WhatsApp; la cuenta necesita un método de pago en Meta.
 
+## Correos
+
+- La función programada `correo-revisar` corre cada 2 minutos y arranca `/api/correo` (segundo plano), que lee la Bandeja de entrada por la API de correo de Hostinger. La primera vez solo toma el último correo como punto de partida: no avisa de los que ya estaban.
+- Por cada correo nuevo de fuera: quita el historial citado, la IA lo resume en una línea y lo clasifica (pide precio, quiere comprar, le interesa, duda, no le interesa), se guarda y llega el push. Si el correo no estaba leído, se queda como no leído.
+- En el panel, pestaña **Correos**: pendientes, todos y automáticos; «Contestar» abre tu app de correo con «Re:» y el asunto; «Marcar atendido» lo quita de pendientes. «Revisar ahora» no espera los 2 minutos.
+
 ## Cambiar lo que sabe la IA
 
 - **Precios:** cambia `precio` (sin IVA) y `desde` en cada escalón de `PRECIOS` en `netlify/lib/catalogo.mts`, y `vigencia`. Los precios con IVA, por litro y los totales se calculan solos. Vigentes: escalera del 21 de noviembre de 2026.
@@ -112,6 +121,7 @@ npx tsc -p .                                              # revisa tipos
 node --experimental-strip-types tests/test-flujo.mts      # flujo completo, campañas y panel
 node --experimental-strip-types tests/test-pantalla.mts   # /api/stick (pantallas de escritorio)
 node --experimental-strip-types tests/test-gasto.mts      # gasto de la IA
+node --experimental-strip-types tests/test-correo.mts     # avisos de correo (API de Hostinger simulada)
 node --experimental-strip-types tests/dev-server.mts 8788 # panel con datos de ejemplo (contraseña: demo)
 ```
 
