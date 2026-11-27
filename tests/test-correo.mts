@@ -70,6 +70,14 @@ const realFetch = globalThis.fetch;
     const body = JSON.parse(init.body);
     claudeReqs.push(body);
     const t = String(body.messages.at(-1).content);
+    if (t.includes("calcula largo")) {
+      const corta = body.max_tokens < 8000;
+      return Response.json({
+        content: [{ type: "text", text: corta ? "Unos 90 a 140 L al mes.\n- En garrafas serían" : "Unos 90 a 140 L al mes.\n- En garrafas serían 7 al mes: $4,942 + IVA." }],
+        stop_reason: corta ? "max_tokens" : "end_turn",
+        usage: { input_tokens: 400, output_tokens: corta ? body.max_tokens : 900 },
+      });
+    }
     const salida = t.includes("cuánto cuestan")
       ? '{"resumen":"Pide precio de 4 tambores al mes para 6 tractos; quiere factura.","tipo":"precio"}'
       : t.includes("no nos interesa")
@@ -231,6 +239,19 @@ await prueba("panel: lista de correos, marcar atendido y revisar ahora", async (
   assert.equal((await apiPanel("", { accion: "correo-revisar" })).status, 400);
   assert.equal((await apiPanel("?vista=correos")).json.configurado, false);
   env.CORREO_API_TOKEN = "mail-token";
+});
+
+await prueba("Claude: si la respuesta se corta por el tope, la vuelve a pedir con más espacio; sin bloques vacíos", async () => {
+  const { pedirRespuesta } = await import("../netlify/lib/claude.mts");
+  claudeReqs = [];
+  const r = await pedirRespuesta("Sistema", "", [{ role: "user", content: "calcula largo" }]);
+  assert.equal(r.stop, "end_turn");
+  assert.match(r.texto, /7 al mes: \$4,942 \+ IVA\.$/);
+  assert.deepEqual(claudeReqs.map((b) => b.max_tokens), [4000, 8000]);
+  assert.equal(claudeReqs[0].system.length, 1, "sin el bloque variable vacío");
+  claudeReqs = [];
+  await pedirRespuesta("Sistema", "Contexto", [{ role: "user", content: "hola" }]);
+  assert.deepEqual([claudeReqs.length, claudeReqs[0].system.length, claudeReqs[0].max_tokens], [1, 2, 4000]);
 });
 
 await blobs.stop();

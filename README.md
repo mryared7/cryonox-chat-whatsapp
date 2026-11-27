@@ -67,6 +67,7 @@ En Netlify → Project configuration → Environment variables, con alcance *Fun
 | `CAMPANA_PAUSA_MS` | Opcional. Milisegundos entre un envío y otro (por defecto 1500). |
 | `PLANTILLA_IMAGEN` | Opcional. Dirección de la imagen del encabezado (por defecto `https://TU-PROYECTO.netlify.app/img/whatsapp-urea.jpg`). |
 | `CLAUDE_MODEL` | Opcional. Por defecto `claude-opus-5-5`; más barato: `claude-sonnet-5-5`. |
+| `CLAUDE_MAX_TOKENS` | Opcional. Tope de salida por respuesta, contando lo que el modelo piensa (por defecto 4000). Si una respuesta se corta, se vuelve a pedir con el doble. |
 | `IA_PAUSA_HORAS` | Opcional. Horas que la IA se calla en un chat cuando un asesor escribe desde el panel (por defecto 12). |
 | `IA_RESPUESTA_SEG` | Opcional. Segundos mínimos antes de que conteste la IA (por defecto 15). |
 | `IA_ACTIVA` | Opcional. `false` apaga la IA sin entrar al panel. |

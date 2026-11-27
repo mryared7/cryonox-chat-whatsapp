@@ -3,6 +3,7 @@
 // Variables de entorno:
 //   ANTHROPIC_API_KEY  (obligatoria)
 //   CLAUDE_MODEL       (opcional) por defecto claude-opus-5-5; más barato: claude-sonnet-5-5
+//   CLAUDE_MAX_TOKENS  (opcional) tope de salida por respuesta, contando lo que el modelo piensa (por defecto 4000)
 
 import type { Conversacion, MensajeWA } from "./conversacion.mts";
 import { esperar } from "./util.mts";
@@ -10,7 +11,9 @@ import { sumarGasto } from "./gasto.mts";
 
 const URL_API = "https://api.anthropic.com/v1/messages";
 export const MODELO_DEFAULT = "claude-opus-5-5";
-const MAX_TOKENS = 900;
+// El tope cuenta también lo que el modelo piensa antes de contestar (un cálculo de consumo puede usar
+// cientos de tokens). Si aun así se corta, se vuelve a pedir una vez con el doble.
+const maxTokens = () => Math.min(Math.max(Math.round(Number(Netlify.env.get("CLAUDE_MAX_TOKENS") || 4000)) || 4000, 1000), 16000);
 const MAX_TURNOS = 40;
 
 type Bloque =
@@ -92,15 +95,21 @@ export async function pedirRespuesta(
   const apiKey = Netlify.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) throw new Error("Falta la variable de entorno ANTHROPIC_API_KEY");
   const model = Netlify.env.get("CLAUDE_MODEL") || MODELO_DEFAULT;
-  const cuerpo = JSON.stringify({
-    model,
-    max_tokens: MAX_TOKENS,
-    system: [
-      { type: "text", text: sistemaFijo, cache_control: { type: "ephemeral" } },
-      { type: "text", text: sistemaVariable },
-    ],
-    messages: mensajes,
-  });
+  const system: { type: "text"; text: string; cache_control?: { type: "ephemeral" } }[] = [
+    { type: "text", text: sistemaFijo, cache_control: { type: "ephemeral" } },
+  ];
+  if (sistemaVariable.trim()) system.push({ type: "text", text: sistemaVariable }); // la API no acepta bloques vacíos
+  const tope = maxTokens();
+  const r1 = await llamar(apiKey, { model, max_tokens: tope, system, messages: mensajes });
+  if (r1.stop !== "max_tokens") return r1;
+  console.warn(JSON.stringify({ evento: "wa_cortada", max_tokens: tope }));
+  const r2 = await llamar(apiKey, { model, max_tokens: Math.min(tope * 2, 32000), system, messages: mensajes });
+  return r2;
+}
+
+async function llamar(apiKey: string, peticion: Record<string, unknown>): Promise<RespuestaClaude> {
+  const cuerpo = JSON.stringify(peticion);
+  const model = String(peticion.model);
   let ultimoError = "";
   for (let intento = 0; intento < 3; intento++) {
     let r: Response;
