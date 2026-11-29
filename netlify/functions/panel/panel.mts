@@ -21,6 +21,7 @@ import {
   nombrePlantilla,
   PLANTILLAS,
   ponerEstado,
+  programarCampana,
   quitarBaja,
   registrarWamid,
   resumenCampana,
@@ -196,6 +197,13 @@ export default async (req: Request, context: Context) => {
         const r = await crearCampana(body, quien);
         if (!r.ok) return json({ error: r.error }, 400);
         return json({ ok: true, campana: resumenCampana(r.campana), descartadas: r.descartadas, prospectosNuevos: r.prospectosNuevos });
+      }
+      if (accion === "campana-programar") {
+        const id = String(body.id || "");
+        if (!ID_CAMP_RE.test(id)) return json({ error: "Campaña inválida" }, 400);
+        const r = await programarCampana(id, body.cuando === null || body.cuando === "" ? null : String(body.cuando || ""), quien.nombre);
+        if (!r.ok) return json({ error: r.error }, r.status);
+        return json({ ok: true, campana: resumenCampana(r.campana) });
       }
       if (["campana-enviar", "campana-pausar", "campana-eliminar"].includes(accion)) {
         const id = String(body.id || "");

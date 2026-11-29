@@ -7,6 +7,7 @@ Sistema del WhatsApp de Cryonox (urea automotriz DEF, Puebla), hecho a partir de
 - **Contestar desde el panel:** el número de Cryonox está conectado a Kapso solo por la API (sin la app de WhatsApp Business), así que el equipo escribe desde el panel. Si pasaron más de 24 horas desde el último mensaje del cliente, WhatsApp solo deja mandarle la plantilla, y el panel lo indica.
 - **Embudo (CRM):** cada conversación y cada contacto de una campaña es un prospecto, se asigna por turno (Yared → Ricardo) cuando contesta y avanza por etapas: Identificado → Contactado → Calificado → Cotización → Pedido → Cliente / Perdido.
 - **Avisos push** al celular de cada vendedor (y correo solo si la IA falla).
+- **Campañas programadas:** en cada campaña, «Programar» deja el envío para una fecha y hora; una función revisa cada 5 minutos y la arranca sola.
 - **Correos:** revisa el buzón ventas@cryonox.mx cada 2 minutos; cuando un prospecto contesta (o escribe), manda un push con un resumen de una línea hecho por la IA y lo muestra en la pestaña Correos. No contesta correos ni los marca como leídos; los automáticos (fuera de la oficina, rebotes) y los internos no avisan.
 
 ## Qué hay en esta carpeta

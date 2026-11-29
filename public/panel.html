@@ -271,6 +271,9 @@
   .est.enviando{background:#DDF0FB;color:#155C8A}
   .est.pausada{background:#FFF4E5;color:#8A4B00}
   .est.terminada{background:#E6F4EC;color:#16663A}
+  .est.programada{background:#EFE9FB;color:#4B2C8F}
+  .prog-f{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .prog-f input{flex:1;min-width:200px}
   .prog{height:8px;border-radius:999px;background:#E7ECF2;overflow:hidden}
   .prog i{display:block;height:100%;background:linear-gradient(90deg,#3F8FCB,#7CC8F2)}
   .nums{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
@@ -477,7 +480,7 @@
   // ---------- Versión del panel ----------
   // Debe coincidir con /panel-version.json (lo revisa la prueba). Si la app quedó abierta con una versión
   // vieja (por ejemplo en iPad, que la deja en memoria), se recarga sola al volver a ella.
-  var VERSION = "1.1.0", VERSION_FECHA = "26 nov 2026";
+  var VERSION = "1.2.0", VERSION_FECHA = "28 nov 2026";
   [].forEach.call(document.querySelectorAll(".verTxt"), function (el) { el.textContent = "Versión " + VERSION + " · " + VERSION_FECHA; });
   function ocupado() {
     var a = document.activeElement;
@@ -1343,7 +1346,8 @@
 
   // ---------- Campañas ----------
   var EST_DEST = { pendiente: "Pendiente", enviado: "Enviado", entregado: "Entregado", leido: "Leído", respondio: "Contestó", baja: "Baja", fallido: "Falló", omitido: "Omitido" };
-  var EST_CAMP = { lista: "Lista", enviando: "Enviando", pausada: "En pausa", terminada: "Terminada" };
+  var EST_CAMP = { lista: "Lista", enviando: "Enviando", pausada: "En pausa", terminada: "Terminada", programada: "Programada" };
+  function fechaLocalInput(d) { var z = function (n) { return (n < 10 ? "0" : "") + n; }; return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()) + "T" + z(d.getHours()) + ":" + z(d.getMinutes()); }
   var PLANT_TXT = { auto: "Plantilla automática", contacto: "Plantilla con nombre", empresa: "Plantilla con empresa" };
   var camp = { lista: [], limiteDia: 0, enviadosHoy: 0, plantillas: [], filas: [], abierta: null, filtro: "" };
   function sumaC(k, claves) { return claves.reduce(function (t, e) { return t + (k[e] || 0); }, 0); }
@@ -1465,8 +1469,9 @@
       var k = c.cuenta, pend = k.pendiente || 0, hechos = c.total - pend;
       var pct = c.total ? Math.round(hechos * 100 / c.total) : 0;
       var puedeEnviar = (c.estado === "lista" || c.estado === "pausada") && pend > 0;
+      var est = c.programada && (c.estado === "lista" || c.estado === "pausada") ? "programada" : c.estado;
       return '<article class="card camp">' +
-        '<h3><span>' + esc(c.nombre) + '</span><span class="est ' + c.estado + '">' + esc(EST_CAMP[c.estado] || c.estado) + "</span></h3>" +
+        '<h3><span>' + esc(c.nombre) + '</span><span class="est ' + est + '">' + esc(EST_CAMP[est] || est) + "</span></h3>" +
         '<div class="aviso">' + esc(c.total + " contactos · " + (PLANT_TXT[c.plantilla] || "") + " · " + c.quien + " · " + cuandoCreado(c.creado)) + "</div>" +
         '<div class="prog" title="' + pct + '% procesado"><i style="width:' + pct + '%"></i></div>' +
         '<div class="nums">' +
@@ -1481,18 +1486,42 @@
         "</div>" +
         (c.nota ? '<div class="nota-c">' + esc(c.nota) + "</div>" : "") +
         '<div class="acts">' +
-          (puedeEnviar ? '<button type="button" class="btn prim" data-cenviar="' + esc(c.id) + '">' + (c.estado === "pausada" ? "Reanudar envío" : "Enviar a " + pend) + "</button>" : "") +
+          (puedeEnviar ? '<button type="button" class="btn prim" data-cenviar="' + esc(c.id) + '">' + (c.programada ? "Enviar ya" : c.estado === "pausada" ? "Reanudar envío" : "Enviar a " + pend) + "</button>" : "") +
+          (puedeEnviar && !c.programada ? '<button type="button" class="btn out" data-cprog="' + esc(c.id) + '">Programar</button>' : "") +
+          (c.programada && (c.estado === "lista" || c.estado === "pausada") ? '<button type="button" class="btn out" data-cdesprog="' + esc(c.id) + '">Quitar programación</button>' : "") +
           (c.estado === "enviando" ? '<button type="button" class="btn out" data-cpausar="' + esc(c.id) + '">Pausar</button>' : "") +
           '<button type="button" class="btn out" data-cver="' + esc(c.id) + '">Ver contactos</button>' +
           (c.estado !== "enviando" ? '<button type="button" class="btn out" data-cborrar="' + esc(c.id) + '">Borrar</button>' : "") +
-        "</div></article>";
+        "</div>" +
+        (puedeEnviar && !c.programada ? '<div class="prog-f" id="pf-' + esc(c.id) + '" hidden><input type="datetime-local" aria-label="Fecha y hora del envío" step="300"><button type="button" class="btn prim" data-cprogok="' + esc(c.id) + '">Guardar</button></div>' : "") +
+        "</article>";
     }).join("");
   }
   $("listaCamp").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
     if (b.dataset.cver) return abrirCampana(b.dataset.cver);
-    var c = camp.lista.filter(function (x) { return x.id === (b.dataset.cenviar || b.dataset.cpausar || b.dataset.cborrar); })[0];
+    var c = camp.lista.filter(function (x) { return x.id === (b.dataset.cenviar || b.dataset.cpausar || b.dataset.cborrar || b.dataset.cprog || b.dataset.cprogok || b.dataset.cdesprog); })[0];
     if (!c) return;
+    if (b.dataset.cprog) {
+      var f = $("pf-" + c.id); f.hidden = !f.hidden;
+      var inp = f.querySelector("input");
+      if (!inp.value) { var m = new Date(); m.setDate(m.getDate() + 1); m.setHours(10, 0, 0, 0); inp.value = fechaLocalInput(m); }
+      inp.min = fechaLocalInput(new Date(Date.now() + 120000));
+      return;
+    }
+    if (b.dataset.cprogok) {
+      var v = $("pf-" + c.id).querySelector("input").value;
+      var cuando = v ? new Date(v) : null;
+      if (!cuando || isNaN(cuando.getTime())) { $("campMeta").textContent = "Elige fecha y hora"; return; }
+      b.disabled = true;
+      post({ accion: "campana-programar", id: c.id, cuando: cuando.toISOString() }).then(function () { return cargarCampanas(true); }).catch(function (err) { b.disabled = false; $("campMeta").textContent = err.message; });
+      return;
+    }
+    if (b.dataset.cdesprog) {
+      b.disabled = true;
+      post({ accion: "campana-programar", id: c.id, cuando: null }).then(function () { return cargarCampanas(true); }).catch(function (err) { b.disabled = false; $("campMeta").textContent = err.message; });
+      return;
+    }
     if (b.dataset.cenviar) {
       var pend = c.cuenta.pendiente || 0;
       var restan = Math.max(camp.limiteDia - camp.enviadosHoy, 0);

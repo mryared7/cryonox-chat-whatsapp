@@ -21,7 +21,7 @@ import { actualizar, leer, nueva, WAID_RE, type Conversacion, type MensajeWA } f
 import { alBajaCampana, altaDesdeCampana, alEnviarCampana, type FilaCampana } from "./crm.mts";
 import { ahoraMX, almacen, escribirJSON, esperar, telefono10, waDesdeTelefono, waIdUnico } from "./util.mts";
 import type { Quien } from "./vendedores.mts";
-import { enviarPlantilla, enviarTexto } from "./whatsapp.mts";
+import { configurado, enviarPlantilla, enviarTexto } from "./whatsapp.mts";
 
 // ---------- Plantillas ----------
 
@@ -109,6 +109,8 @@ export type Campana = {
   estado: "lista" | "enviando" | "pausada" | "terminada";
   nota: string; // por qué se pausó o el último aviso
   actualizado: string;
+  programada?: string; // ISO: el envío arranca solo a esta hora (función programada cada 5 minutos)
+  programadaPor?: string;
   destinatarios: Destinatario[];
 };
 
@@ -242,8 +244,114 @@ export async function ponerEstado(id: string, estado: Campana["estado"], nota = 
     }
     c.estado = estado;
     c.nota = nota;
+    if (estado === "enviando" || estado === "terminada") {
+      delete c.programada;
+      delete c.programadaPor;
+    }
     return c;
   });
+}
+
+// ---------- Envío programado ----------
+
+/** "lun 30 nov, 10:00" en hora de Puebla. */
+export function fechaCorta(iso: string): string {
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat("es-MX", {
+      timeZone: "America/Mexico_City",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(new Date(iso))
+      .map((p) => [p.type, p.value.replace(/\./g, "")]),
+  );
+  return `${partes.weekday} ${partes.day} ${partes.month}, ${partes.hour}:${partes.minute}`;
+}
+
+/** Programa (o, con cuando = null, quita la programación de) el envío de una campaña lista o pausada. */
+export async function programarCampana(
+  id: string,
+  cuando: string | null,
+  quien: string,
+  ahora = Date.now(),
+): Promise<{ ok: true; campana: Campana } | { ok: false; error: string; status: number }> {
+  let ts = 0;
+  if (cuando !== null) {
+    ts = Date.parse(cuando);
+    if (!Number.isFinite(ts)) return { ok: false, error: "Fecha inválida", status: 400 };
+    if (ts < ahora + 60_000) return { ok: false, error: "Elige una hora futura", status: 400 };
+    if (ts > ahora + 60 * 24 * 3600 * 1000) return { ok: false, error: "Se puede programar hasta 60 días adelante", status: 400 };
+  }
+  let error = "";
+  const c = await cambiarCampana(id, (c) => {
+    if (c.estado !== "lista" && c.estado !== "pausada") {
+      error = "Solo se programa una campaña que no se está mandando";
+      return null;
+    }
+    if (cuando === null) {
+      delete c.programada;
+      delete c.programadaPor;
+      c.nota = `${quien} quitó la programación.`;
+      return c;
+    }
+    if (!c.destinatarios.some((d) => d.estado === "pendiente")) {
+      error = "No quedan contactos pendientes";
+      return null;
+    }
+    c.programada = new Date(ts).toISOString();
+    c.programadaPor = quien;
+    c.nota = `Se manda sola el ${fechaCorta(c.programada)} (la programó ${quien}).`;
+    return c;
+  });
+  if (error) return { ok: false, error, status: 409 };
+  if (!c) return { ok: false, error: "No existe la campaña", status: 404 };
+  return { ok: true, campana: c };
+}
+
+/**
+ * Arranca las campañas cuya hora programada ya llegó. La toma con escritura condicional, así que si dos
+ * revisiones coinciden solo una la arranca. Devuelve los id que arrancó.
+ */
+export async function lanzarProgramadas(
+  sitio: string,
+  secreto: string,
+  ahora = Date.now(),
+  disparar: (origen: string, secreto: string, id: string) => Promise<boolean> = dispararCampana,
+): Promise<string[]> {
+  const listas = (await listarCampanas()).filter(
+    (c) => c.programada && Date.parse(c.programada) <= ahora && (c.estado === "lista" || c.estado === "pausada"),
+  );
+  const arrancadas: string[] = [];
+  for (const r of listas) {
+    const wa = configurado();
+    let tomada = false;
+    const c = await cambiarCampana(r.id, (c) => {
+      if (!c.programada || Date.parse(c.programada) > ahora || (c.estado !== "lista" && c.estado !== "pausada")) return null;
+      const cuando = fechaCorta(c.programada);
+      delete c.programada;
+      tomada = true;
+      if (!wa.ok) {
+        c.estado = "pausada";
+        c.nota = `No arrancó el envío programado del ${cuando}: falta configurar ${wa.falta.join(", ")}.`;
+      } else if (!c.destinatarios.some((d) => d.estado === "pendiente")) {
+        c.estado = "terminada";
+        c.nota = "No quedan contactos pendientes.";
+      } else {
+        c.estado = "enviando";
+        c.nota = `Envío programado del ${cuando}${c.programadaPor ? ` (lo programó ${c.programadaPor})` : ""}.`;
+      }
+      delete c.programadaPor;
+      return c;
+    });
+    if (!tomada || !c || c.estado !== "enviando") continue;
+    if (await disparar(sitio, secreto, c.id)) arrancadas.push(c.id);
+    else await ponerEstado(c.id, "pausada", "No se pudo arrancar el envío programado; vuelve a intentar desde el panel.");
+  }
+  return arrancadas;
 }
 
 export async function eliminarCampana(id: string): Promise<boolean> {

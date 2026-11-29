@@ -1123,6 +1123,46 @@ await prueba("campaña: «No me interesa» da de baja, contesta una vez, no llam
   assert.equal(await camp.estaDeBaja("2221110003"), false);
 });
 
+await prueba("campaña: programar el envío, quitarlo, y arrancarlo solo a la hora", async () => {
+  const r = await api("", { accion: "campana-crear", nombre: "Prueba lunes", filas: [{ empresa: "Fletes Uno", telefono: "2221110201" }, { empresa: "Fletes Dos", telefono: "2221110202" }] });
+  const id = r.json.campana.id;
+  const lunes = new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString();
+  assert.equal((await api("", { accion: "campana-programar", id, cuando: new Date(Date.now() - 60000).toISOString() })).status, 400, "no en el pasado");
+  assert.equal((await api("", { accion: "campana-programar", id, cuando: "mañana" })).status, 400);
+  const p = await api("", { accion: "campana-programar", id, cuando: lunes });
+  assert.equal(p.status, 200);
+  assert.equal(p.json.campana.programada, lunes);
+  assert.match(p.json.campana.nota, /^Se manda sola el .+ \(la programó Equipo\)\.$/);
+  // Antes de la hora no arranca.
+  const disparadas: string[] = [];
+  const disparar = async (_o: string, _s: string, cid: string) => (disparadas.push(cid), true);
+  assert.deepEqual(await camp.lanzarProgramadas(SITIO, "x", Date.now(), disparar), []);
+  // Quitar la programación.
+  assert.equal((await api("", { accion: "campana-programar", id, cuando: null })).json.campana.programada, undefined);
+  assert.deepEqual(await camp.lanzarProgramadas(SITIO, "x", Date.parse(lunes) + 1000, disparar), []);
+  // Programar otra vez y llegar a la hora: arranca una sola vez.
+  await api("", { accion: "campana-programar", id, cuando: lunes });
+  assert.deepEqual(await camp.lanzarProgramadas(SITIO, "x", Date.parse(lunes) + 1000, disparar), [id]);
+  assert.deepEqual(await camp.lanzarProgramadas(SITIO, "x", Date.parse(lunes) + 2000, disparar), []);
+  assert.deepEqual(disparadas, [id]);
+  const c = (await camp.leerCampana(id))!;
+  assert.deepEqual([c.estado, c.programada], ["enviando", undefined]);
+  assert.match(c.nota, /^Envío programado del .+ \(lo programó Equipo\)\.$/);
+  // Mientras se manda ya no se puede programar.
+  assert.equal((await api("", { accion: "campana-programar", id, cuando: lunes })).status, 409);
+  enviados = [];
+  assert.equal(await camp.enviarCampana(id, SITIO, { pausaMs: 0 }), "terminada");
+  assert.equal(enviados.filter((e) => e.body?.type === "template").length, 2);
+  // Si no arranca el envío, queda en pausa con aviso.
+  const r2 = await api("", { accion: "campana-crear", nombre: "Falla", filas: [{ empresa: "Fletes Tres", telefono: "2221110203" }] });
+  await api("", { accion: "campana-programar", id: r2.json.campana.id, cuando: lunes });
+  assert.deepEqual(await camp.lanzarProgramadas(SITIO, "x", Date.parse(lunes) + 1000, async () => false), []);
+  const c2 = (await camp.leerCampana(r2.json.campana.id))!;
+  assert.deepEqual([c2.estado, c2.programada], ["pausada", undefined]);
+  assert.match(c2.nota, /No se pudo arrancar el envío programado/);
+  assert.equal(camp.fechaCorta("2026-11-30T16:00:00.000Z"), "lun 30 nov, 10:00");
+});
+
 await prueba("campaña: un «no me interesa» escrito a media plática lo atiende la IA (no es baja)", async () => {
   const W = "5212221110001";
   await post(payloadMensajes(W, [{ id: "wamid.txt-ni", type: "text", text: { body: "No me interesa el tote" } }], "Mario"));
