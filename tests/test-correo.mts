@@ -78,7 +78,11 @@ const realFetch = globalThis.fetch;
         usage: { input_tokens: 400, output_tokens: corta ? body.max_tokens : 900 },
       });
     }
-    const salida = t.includes("cuánto cuestan")
+    const salida = t.includes("Confirmo de recibido")
+      ? '{"resumen":"Confirma que recibió el correo y lo canalizó a su corporativo.","tipo":"acuse"}'
+      : t.includes("boletín semanal")
+        ? '{"resumen":"Boletín de ofertas.","tipo":"automatico"}'
+        : t.includes("cuánto cuestan")
       ? '{"resumen":"Pide precio de 4 tambores al mes para 6 tractos; quiere factura.","tipo":"precio"}'
       : t.includes("no nos interesa")
         ? '{"resumen":"No le interesa por ahora.","tipo":"no_interes"}'
@@ -239,6 +243,35 @@ await prueba("panel: lista de correos, marcar atendido y revisar ahora", async (
   assert.equal((await apiPanel("", { accion: "correo-revisar" })).status, 400);
   assert.equal((await apiPanel("?vista=correos")).json.configurado, false);
   env.CORREO_API_TOKEN = "mail-token";
+});
+
+await prueba("acuse de recibo de una empresa: sí avisa; un boletín no, pero se puede pasar a pendientes", async () => {
+  pushes = [];
+  bandeja.push(
+    {
+      uid: 17,
+      unseen: true,
+      from: { name: "", address: "agentecc58@paquetexpress.com.mx" },
+      subject: "RE: Urea automotriz para su flotilla",
+      inReplyTo: "<presentacion@cryonox.mx>",
+      date: hace(1),
+      texto: "Confirmo de recibido el correo electrónico con su solicitud, la cual se ha canalizado al área correspondiente de nuestro corporativo.",
+    },
+    { uid: 18, unseen: true, from: { name: "Refaccionaria", address: "ofertas@refacciones.mx" }, subject: "Ofertas de diciembre", inReplyTo: null, date: hace(1), texto: "Nuestro boletín semanal" },
+  );
+  assert.deepEqual(await correo.revisarCorreo(SITIO, { push }), { nuevos: 2 });
+  assert.match(claudeReqs.at(-2).system[0].text, /"acuse" \(la empresa confirma que recibió el correo/);
+  assert.deepEqual(pushes.map((p) => [p.title, p.tag]), [["Acuse de recibo: agentecc58@paquetexpress.com.mx", "correo-17"]]);
+  const lista = await correo.listarCorreos();
+  const c17 = lista.find((c) => c.uid === 17)!;
+  assert.deepEqual([c17.tipo, c17.automatico, c17.estado], ["acuse", false, "pendiente"]);
+  const c18 = lista.find((c) => c.uid === 18)!;
+  assert.deepEqual([c18.tipo, c18.automatico, c18.estado, c18.push], ["automatico", true, "atendido", undefined]);
+
+  const r = await apiPanel("", { accion: "correo-no-auto", uid: 18 });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.json.correo.automatico, r.json.correo.tipo, r.json.correo.estado], [false, "otro", "pendiente"]);
+  assert.equal((await apiPanel("", { accion: "correo-no-auto", uid: 999 })).status, 404);
 });
 
 await prueba("Claude: si la respuesta se corta por el tope, la vuelve a pedir con más espacio; sin bloques vacíos", async () => {

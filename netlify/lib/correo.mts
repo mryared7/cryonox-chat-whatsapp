@@ -31,13 +31,14 @@ export type EstadoCorreo = {
   errorTs?: string;
 };
 
-export type TipoCorreo = "precio" | "pedido" | "interes" | "duda" | "no_interes" | "automatico" | "otro";
+export type TipoCorreo = "precio" | "pedido" | "interes" | "duda" | "no_interes" | "acuse" | "automatico" | "otro";
 export const TIPOS_CORREO: Record<TipoCorreo, string> = {
   precio: "Pide precio",
   pedido: "Quiere comprar",
   interes: "Le interesa",
   duda: "Tiene una duda",
   no_interes: "No le interesa",
+  acuse: "Acuse de recibo",
   automatico: "Automático",
   otro: "Otro",
 };
@@ -48,7 +49,7 @@ export type Correo = {
   de: { nombre: string; correo: string };
   asunto: string;
   respuesta: boolean; // contesta a un correo nuestro (In-Reply-To o "Re:")
-  automatico: boolean; // fuera de la oficina, rebote, notificación
+  automatico: boolean; // fuera de la oficina, rebote, boletín (no avisa ni cuenta como pendiente)
   interno: boolean; // de una cuenta del mismo dominio
   adjuntos: number;
   extracto: string; // lo que escribió, sin el historial citado
@@ -154,7 +155,8 @@ Responde solo con JSON en una línea, sin texto antes ni después:
 {"resumen":"…","tipo":"…"}
 
 - "resumen": máximo 140 caracteres, en español, directo: qué pide o qué dice y cualquier dato útil (cantidad, presentación, consumo, ciudad, plazo, teléfono). Ejemplo: "Pide precio de 4 tambores al mes para 6 tractos; quiere factura." Sin saludos.
-- "tipo": "precio" (pide precio o cotización), "pedido" (quiere comprar o pide entrega), "interes" (le interesa, pide información o llamada), "duda" (pregunta técnica o de condiciones), "no_interes" (no le interesa o pide que no le escriban), "automatico" (fuera de la oficina, rebote, notificación o boletín) u "otro".`;
+- "tipo": "precio" (pide precio o cotización), "pedido" (quiere comprar o pide entrega), "interes" (le interesa, pide información o llamada), "duda" (pregunta técnica o de condiciones), "no_interes" (no le interesa o pide que no le escriban), "acuse" (la empresa confirma que recibió el correo, que lo turnó o canalizó a un área, o que abrió un folio o ticket, aunque sea un mensaje automático de su sistema), "automatico" (solo fuera de la oficina o vacaciones, rebote o buzón inexistente o lleno, boletín o publicidad: nada que diga qué pasó con el correo de Cryonox) u "otro".
+- Si dudas entre "acuse" y "automatico", elige "acuse": es mejor que el vendedor lo vea.`;
 
 export async function resumirCorreo(c: Pick<Correo, "de" | "asunto" | "extracto" | "adjuntos">): Promise<{ resumen: string; tipo: TipoCorreo } | null> {
   if (!Netlify.env.get("ANTHROPIC_API_KEY")) return null;
@@ -187,7 +189,7 @@ export function contenidoPushCorreo(c: Correo, sitio: string): Contenido {
   const partes = [c.resumen || c.asunto || "(sin asunto)"];
   if (c.resumen && c.asunto) partes.push(`Asunto: ${c.asunto}`);
   return {
-    title: `${c.respuesta ? "Contestó por correo" : "Correo nuevo"}: ${quien}`.slice(0, 80),
+    title: `${c.tipo === "acuse" ? "Acuse de recibo" : c.respuesta ? "Contestó por correo" : "Correo nuevo"}: ${quien}`.slice(0, 80),
     body: partes.join(" · ").slice(0, 200),
     url: `${sitio}/panel#correo=${c.uid}`,
     tag: `correo-${c.uid}`,
@@ -346,6 +348,20 @@ export async function marcarCorreo(uid: number, estado: Correo["estado"], quien:
       delete c.atendido;
       delete c.atendidoPor;
     }
+    return c;
+  });
+}
+
+/** Para cuando la IA marcó como automático un correo que sí hay que atender: lo pasa a pendientes. */
+export async function quitarAutomatico(uid: number): Promise<Correo | null> {
+  if (!Number.isInteger(uid) || uid < 1) return null;
+  return escribirJSON<Correo>(llaveCorreo(uid), (c) => {
+    if (!c) return null;
+    c.automatico = false;
+    if (c.tipo === "automatico") c.tipo = "otro";
+    c.estado = "pendiente";
+    delete c.atendido;
+    delete c.atendidoPor;
     return c;
   });
 }

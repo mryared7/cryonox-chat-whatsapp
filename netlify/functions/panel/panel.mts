@@ -27,7 +27,7 @@ import {
   resumenCampana,
 } from "../../lib/campanas.mts";
 import { MODELO_DEFAULT } from "../../lib/claude.mts";
-import { buzonCorreo, correoConfigurado, dispararRevisionCorreo, leerEstadoCorreo, listarCorreos, marcarCorreo } from "../../lib/correo.mts";
+import { buzonCorreo, correoConfigurado, dispararRevisionCorreo, leerEstadoCorreo, listarCorreos, marcarCorreo, quitarAutomatico } from "../../lib/correo.mts";
 import { actualizar, leer, nueva, pendientes, resumen, WAID_RE } from "../../lib/conversacion.mts";
 import { accionCRM, alMarcar, alResultado, calificar, ID_RE, leerProspecto, vistaCRM } from "../../lib/crm.mts";
 import { conversacionesSinResponder, esperandoDesde } from "../../lib/pantalla.mts";
@@ -85,6 +85,11 @@ export default async (req: Request, context: Context) => {
         const estado = body.estado === "atendido" ? "atendido" : body.estado === "pendiente" ? "pendiente" : null;
         if (!estado) return json({ error: "Estado inválido" }, 400);
         const correo = await marcarCorreo(uid, estado, quien.nombre);
+        if (!correo) return json({ error: "No existe el correo" }, 404);
+        return json({ ok: true, correo });
+      }
+      if (accion === "correo-no-auto") {
+        const correo = await quitarAutomatico(Number(body.uid));
         if (!correo) return json({ error: "No existe el correo" }, 404);
         return json({ ok: true, correo });
       }
