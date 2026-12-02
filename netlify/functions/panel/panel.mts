@@ -27,7 +27,18 @@ import {
   resumenCampana,
 } from "../../lib/campanas.mts";
 import { MODELO_DEFAULT } from "../../lib/claude.mts";
-import { buzonCorreo, correoConfigurado, dispararRevisionCorreo, leerEstadoCorreo, listarCorreos, marcarCorreo, quitarAutomatico } from "../../lib/correo.mts";
+import {
+  archivarCorreo,
+  buzonCorreo,
+  correoConfigurado,
+  dispararRevisionCorreo,
+  leerEstadoCorreo,
+  listarCorreos,
+  marcarCorreo,
+  marcarImportante,
+  programarSeguimiento,
+  quitarAutomatico,
+} from "../../lib/correo.mts";
 import { actualizar, leer, nueva, pendientes, resumen, WAID_RE } from "../../lib/conversacion.mts";
 import { accionCRM, alMarcar, alResultado, calificar, ID_RE, leerProspecto, vistaCRM } from "../../lib/crm.mts";
 import { conversacionesSinResponder, esperandoDesde } from "../../lib/pantalla.mts";
@@ -92,6 +103,22 @@ export default async (req: Request, context: Context) => {
         const correo = await quitarAutomatico(Number(body.uid));
         if (!correo) return json({ error: "No existe el correo" }, 404);
         return json({ ok: true, correo });
+      }
+      if (accion === "correo-importante") {
+        const correo = await marcarImportante(Number(body.uid), body.importante === true);
+        if (!correo) return json({ error: "No existe el correo" }, 404);
+        return json({ ok: true, correo });
+      }
+      if (accion === "correo-archivar") {
+        const correo = await archivarCorreo(Number(body.uid), body.archivar === true, quien.nombre);
+        if (!correo) return json({ error: "No existe el correo" }, 404);
+        return json({ ok: true, correo });
+      }
+      if (accion === "correo-seguimiento") {
+        const fecha = body.fecha === null || body.fecha === undefined ? null : String(body.fecha);
+        const r = await programarSeguimiento(Number(body.uid), fecha, String(body.nota || ""), quien.nombre);
+        if (!r.correo) return json({ error: r.error }, r.status || 400);
+        return json({ ok: true, correo: r.correo });
       }
       if (accion === "correo-revisar") {
         if (!correoConfigurado()) return json({ error: "Falta configurar CORREO_API_TOKEN en Netlify" }, 400);

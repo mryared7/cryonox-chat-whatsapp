@@ -16,6 +16,7 @@ import { almacen, escribirJSON } from "./util.mts";
 const API = "https://api.mail.hostinger.com/api/v1";
 const CARPETA = "INBOX";
 const LLAVE_ESTADO = "correo/estado";
+const LLAVE_SEGUIMIENTOS = "correo/seguimientos"; // { uid: fecha ISO } de los seguimientos que faltan por avisar
 const PREFIJO = "correo/m/";
 const MAX_POR_VUELTA = 20;
 
@@ -58,6 +59,18 @@ export type Correo = {
   estado: "pendiente" | "atendido";
   atendido?: string;
   atendidoPor?: string;
+  push?: { enviados: number; fallidos: number; dispositivos: number };
+  importante?: boolean;
+  archivado?: string; // se quitó de las listas del panel (el correo sigue en el buzón)
+  archivadoPor?: string;
+  seguimiento?: Seguimiento;
+};
+
+export type Seguimiento = {
+  fecha: string; // cuándo avisar (ISO)
+  nota?: string;
+  por: string;
+  avisado?: string; // cuándo se avisó; desde entonces el correo vuelve a pendientes
   push?: { enviados: number; fallidos: number; dispositivos: number };
 };
 
@@ -344,6 +357,7 @@ export async function marcarCorreo(uid: number, estado: Correo["estado"], quien:
     if (estado === "atendido") {
       c.atendido = new Date().toISOString();
       c.atendidoPor = quien;
+      if (c.seguimiento?.avisado) delete c.seguimiento; // el seguimiento ya se hizo
     } else {
       delete c.atendido;
       delete c.atendidoPor;
@@ -364,6 +378,138 @@ export async function quitarAutomatico(uid: number): Promise<Correo | null> {
     delete c.atendidoPor;
     return c;
   });
+}
+
+export async function marcarImportante(uid: number, importante: boolean): Promise<Correo | null> {
+  if (!Number.isInteger(uid) || uid < 1) return null;
+  return escribirJSON<Correo>(llaveCorreo(uid), (c) => {
+    if (!c) return null;
+    if (importante) c.importante = true;
+    else delete c.importante;
+    return c;
+  });
+}
+
+/** Archivar quita el correo de las listas del panel; no lo borra ni lo mueve en el buzón. */
+export async function archivarCorreo(uid: number, archivar: boolean, quien: string): Promise<Correo | null> {
+  if (!Number.isInteger(uid) || uid < 1) return null;
+  return escribirJSON<Correo>(llaveCorreo(uid), (c) => {
+    if (!c) return null;
+    if (archivar) {
+      c.archivado = new Date().toISOString();
+      c.archivadoPor = quien;
+    } else {
+      delete c.archivado;
+      delete c.archivadoPor;
+    }
+    return c;
+  });
+}
+
+const MAX_DIAS_SEGUIMIENTO = 365;
+
+/**
+ * Programa (o quita, con fecha null) un seguimiento. Mientras espera, el correo sale de pendientes;
+ * a la hora indicada vuelve a pendientes (aunque esté archivado) y se avisa con un push.
+ */
+export async function programarSeguimiento(
+  uid: number,
+  fecha: string | null,
+  nota: string,
+  quien: string,
+  ahora = new Date(),
+): Promise<{ correo?: Correo; error?: string; status?: number }> {
+  if (!Number.isInteger(uid) || uid < 1) return { error: "No existe el correo", status: 404 };
+  const store = almacen();
+  const actual = (await store.get(llaveCorreo(uid), { type: "json" }).catch(() => null)) as Correo | null;
+  if (!actual) return { error: "No existe el correo", status: 404 };
+
+  let cuando: Date | null = null;
+  if (fecha !== null) {
+    cuando = new Date(String(fecha));
+    if (isNaN(cuando.getTime())) return { error: "Fecha inválida", status: 400 };
+    if (cuando.getTime() < ahora.getTime() + 60_000) return { error: "Elige una fecha y hora en el futuro", status: 400 };
+    if (cuando.getTime() > ahora.getTime() + MAX_DIAS_SEGUIMIENTO * 86_400_000) return { error: "El seguimiento puede ser hasta dentro de un año", status: 400 };
+  }
+  const iso = cuando ? cuando.toISOString() : null;
+
+  // Primero el índice (si falla lo demás, la revisión ignora la entrada que no cuadra con el correo).
+  await escribirJSON<Record<string, string>>(LLAVE_SEGUIMIENTOS, (idx) => {
+    const n = { ...(idx || {}) };
+    if (iso) n[uid] = iso;
+    else delete n[uid];
+    return n;
+  });
+  const correo = await escribirJSON<Correo>(llaveCorreo(uid), (c) => {
+    if (!c) return null;
+    if (iso) {
+      const limpia = String(nota || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      c.seguimiento = { fecha: iso, por: quien, ...(limpia ? { nota: limpia } : {}) };
+      c.estado = "atendido"; // en espera hasta la fecha
+      c.atendido = ahora.toISOString();
+      c.atendidoPor = quien;
+    } else delete c.seguimiento;
+    return c;
+  });
+  return correo ? { correo } : { error: "No existe el correo", status: 404 };
+}
+
+export function contenidoPushSeguimiento(c: Correo, sitio: string): Contenido {
+  const quien = c.de.nombre || c.de.correo;
+  const partes = [c.seguimiento?.nota, c.resumen || c.asunto || "(sin asunto)"].filter(Boolean) as string[];
+  return {
+    title: `Seguimiento: ${quien}`.slice(0, 80),
+    body: partes.join(" · ").slice(0, 200),
+    url: `${sitio}/panel#correo=${c.uid}`,
+    tag: `correo-seg-${c.uid}`,
+  };
+}
+
+/** Avisa de los seguimientos que ya vencieron. Cada uno se avisa una sola vez. */
+export async function revisarSeguimientos(sitio: string, deps: Dependencias = {}, ahora = new Date()): Promise<{ avisados: number }> {
+  const push = deps.push || ((contenido, s) => enviarPush("ventas", contenido, s));
+  const store = almacen();
+  const idx = ((await store.get(LLAVE_SEGUIMIENTOS, { type: "json" }).catch(() => null)) || {}) as Record<string, string>;
+  const vence = (f: string) => Date.parse(f) <= ahora.getTime();
+  if (!Object.values(idx).some(vence)) return { avisados: 0 };
+
+  // Se sacan del índice con escritura condicional: si dos revisiones coinciden, solo una avisa.
+  let reclamados: [string, string][] = [];
+  await escribirJSON<Record<string, string>>(LLAVE_SEGUIMIENTOS, (act) => {
+    const n = { ...(act || {}) };
+    reclamados = Object.entries(n).filter(([, f]) => vence(f));
+    for (const [u] of reclamados) delete n[u];
+    return n;
+  });
+
+  let avisados = 0;
+  for (const [u, f] of reclamados) {
+    const uid = Number(u);
+    try {
+      const c = await escribirJSON<Correo>(llaveCorreo(uid), (x) => {
+        if (!x || !x.seguimiento || x.seguimiento.fecha !== f || x.seguimiento.avisado) return null;
+        x.seguimiento.avisado = ahora.toISOString();
+        x.estado = "pendiente";
+        delete x.atendido;
+        delete x.atendidoPor;
+        delete x.archivado;
+        delete x.archivadoPor;
+        return x;
+      });
+      if (!c) continue;
+      avisados++;
+      console.log(JSON.stringify({ evento: "correo_seguimiento", uid }));
+      const envio = await push(contenidoPushSeguimiento(c, sitio), sitio);
+      await escribirJSON<Correo>(llaveCorreo(uid), (x) => {
+        if (!x?.seguimiento || x.seguimiento.fecha !== f) return null;
+        x.seguimiento.push = envio;
+        return x;
+      }).catch(() => null);
+    } catch (err) {
+      console.error("No se pudo avisar el seguimiento", uid, String(err).slice(0, 200));
+    }
+  }
+  return { avisados };
 }
 
 /** Arranca la revisión en segundo plano (responde 202 al instante). */

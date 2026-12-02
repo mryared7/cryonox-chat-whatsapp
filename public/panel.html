@@ -292,6 +292,18 @@
   .chip.co-resp{background:#1F8A4C;color:#fff;font-weight:700}
   .chip.co-tipo{background:#E3ECF7;color:#1D4E89}
   .chip.co-auto{background:#F1F4F8;color:var(--sec)}
+  .chip.co-seg{background:#EFE9FB;color:#4B2C8F;font-weight:700}
+  .chip.co-vence{background:#FDE7EA;color:#A30D26;font-weight:700}
+  .chip.co-imp{background:#FFE9A8;color:#6B4700;font-weight:700}
+  .card.imp{border-top-color:#E2A400}
+  .card .r1 .der{display:flex;align-items:center;gap:4px}
+  .card .estrella{width:34px;height:34px;font-size:20px}
+  .card .estado.seg{background:#EFE9FB;color:#4B2C8F}
+  .seg-f{display:flex;flex-direction:column;gap:8px;background:#F6F8FB;border-radius:10px;padding:10px 12px}
+  .seg-f .rap{display:flex;flex-wrap:wrap;gap:6px}
+  .seg-f .rap button{border:1px solid #C3CCD8;background:#fff;border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px;color:var(--tinta)}
+  .seg-f input{width:100%;padding:9px 11px;border:1px solid #C3CCD8;border-radius:10px;font:inherit;font-size:14px;background:#fff;box-sizing:border-box}
+  .seg-f input:focus{outline:2px solid var(--cyan);border-color:var(--cyan)}
   .card .resumen{font-size:15px;font-weight:700;line-height:1.35}
   .card details summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--navy)}
   .extracto{white-space:pre-wrap;font-size:13.5px;line-height:1.45;background:#F6F8FB;border-radius:10px;padding:10px 12px;max-height:280px;overflow:auto;margin:8px 0 0;overflow-wrap:anywhere}
@@ -398,8 +410,11 @@
       <div class="bar">
         <div class="seg" id="fCor" aria-label="Qué correos ver">
           <button type="button" data-v="pendiente" aria-pressed="true">Pendientes</button>
+          <button type="button" data-v="importante" aria-pressed="false">Importantes</button>
+          <button type="button" data-v="seguimiento" aria-pressed="false">Seguimiento</button>
           <button type="button" data-v="todos" aria-pressed="false">Todos</button>
           <button type="button" data-v="auto" aria-pressed="false">Automáticos</button>
+          <button type="button" data-v="archivo" aria-pressed="false">Archivados</button>
         </div>
         <button type="button" class="btn out" id="bCorRevisar">Revisar ahora</button>
         <a class="btn out" href="https://mail.hostinger.com/" target="_blank" rel="noopener">Abrir el correo</a>
@@ -480,7 +495,7 @@
   // ---------- Versión del panel ----------
   // Debe coincidir con /panel-version.json (lo revisa la prueba). Si la app quedó abierta con una versión
   // vieja (por ejemplo en iPad, que la deja en memoria), se recarga sola al volver a ella.
-  var VERSION = "1.2.1", VERSION_FECHA = "1 dic 2026";
+  var VERSION = "1.3.0", VERSION_FECHA = "1 dic 2026";
   [].forEach.call(document.querySelectorAll(".verTxt"), function (el) { el.textContent = "Versión " + VERSION + " · " + VERSION_FECHA; });
   function ocupado() {
     var a = document.activeElement;
@@ -1354,7 +1369,16 @@
   // ---------- Correos del buzón de ventas ----------
   var TIPOS_CORREO = { precio: "Pide precio", pedido: "Quiere comprar", interes: "Le interesa", duda: "Tiene una duda", no_interes: "No le interesa", acuse: "Acuse de recibo", automatico: "Automático", otro: "Otro" };
   var cor = { lista: [], configurado: true, filtro: "pendiente", cargado: false };
-  function corPendiente(c) { return c.estado !== "atendido" && !c.automatico && !c.interno; }
+  function corPendiente(c) { return c.estado !== "atendido" && !c.automatico && !c.interno && !c.archivado; }
+  function corEnFiltro(c, f) {
+    if (f === "pendiente") return corPendiente(c);
+    if (f === "importante") return !!c.importante && !c.archivado;
+    if (f === "seguimiento") return !!c.seguimiento;
+    if (f === "archivo") return !!c.archivado;
+    if (f === "auto") return (c.automatico || c.interno) && !c.archivado;
+    return !c.automatico && !c.archivado;
+  }
+  var segAbierto = 0;
   function cargarCorreos(silencioso) {
     if (!silencioso) $("corMeta").textContent = "Cargando…";
     return api("?vista=correos").then(function (j) {
@@ -1378,55 +1402,110 @@
       ? (cor.buzon || "") + (e.revisado ? " · revisado " + cuandoCreado(e.revisado) : " · todavía sin revisar") + " · cada 2 min"
       : "";
     if ($("pCor").hidden) return;
-    var lista = cor.lista.filter(function (c) {
-      if (cor.filtro === "pendiente") return corPendiente(c);
-      if (cor.filtro === "auto") return c.automatico || c.interno;
-      return !c.automatico;
-    });
+    if (focoCorreo) {
+      // Si el correo del aviso no está en el filtro actual, se cambia a uno donde sí esté.
+      var cf = cor.lista.filter(function (c) { return c.uid === focoCorreo; })[0];
+      if (cf && !corEnFiltro(cf, cor.filtro)) {
+        cor.filtro = ["pendiente", "seguimiento", "todos", "auto", "archivo"].filter(function (f) { return corEnFiltro(cf, f); })[0] || "todos";
+        marcarSeg("fCor", cor.filtro);
+      }
+    }
+    var lista = cor.lista.filter(function (c) { return corEnFiltro(c, cor.filtro); });
+    if (cor.filtro === "seguimiento") lista.sort(function (a, b) { return a.seguimiento.fecha < b.seguimiento.fecha ? -1 : 1; });
+    else lista.sort(function (a, b) { return (b.importante ? 1 : 0) - (a.importante ? 1 : 0) || b.uid - a.uid; });
     if (!lista.length) {
       var vacio = !cor.configurado ? "Cuando conectes el buzón, aquí aparecen los correos que lleguen."
-        : cor.filtro === "pendiente" ? "No hay correos pendientes." : "No hay correos todavía. Solo se avisan los que lleguen desde que se conectó el buzón.";
+        : cor.filtro === "pendiente" ? "No hay correos pendientes."
+        : cor.filtro === "importante" ? "No hay correos importantes. Toca la estrella ☆ de un correo para marcarlo."
+        : cor.filtro === "seguimiento" ? "No hay seguimientos programados. Usa «Seguimiento» en un correo para que te avise en la fecha que elijas."
+        : cor.filtro === "archivo" ? "No hay correos archivados."
+        : "No hay correos todavía. Solo se avisan los que lleguen desde que se conectó el buzón.";
       $("listaCor").innerHTML = '<div class="vacio" style="grid-column:1/-1">' + esc(vacio) + "</div>";
       return;
     }
+    // Si el formulario de seguimiento está abierto, se conserva lo que ya se escribió al repintar.
+    var fAb = segAbierto && $("sf-" + segAbierto), prevF = fAb ? [].map.call(fAb.querySelectorAll("input"), function (i) { return i.value; }) : null;
     $("listaCor").innerHTML = lista.map(function (c) {
-      var atendido = c.estado === "atendido";
+      var atendido = c.estado === "atendido" || !!c.archivado;
+      var sg = c.seguimiento, espera = sg && !sg.avisado;
+      var estadoTxt = c.archivado ? "Archivado" : espera ? "Seguimiento" : c.estado === "atendido" ? "Atendido" : "Pendiente";
       var quien = c.de.nombre || c.de.correo || "Sin remitente";
       var asunto = c.asunto || "";
       var re = /^\s*re\s*:/i.test(asunto) ? asunto : "Re: " + asunto;
       var chips = (c.respuesta ? '<span class="chip co-resp">Contestó</span>' : '<span class="chip">Correo nuevo</span>') +
         (c.automatico ? '<span class="chip co-auto">Automático</span>' : c.interno ? '<span class="chip co-auto">Interno</span>' : (c.tipo && c.tipo !== "otro" ? '<span class="chip co-tipo">' + esc(TIPOS_CORREO[c.tipo] || c.tipo) + "</span>" : "")) +
-        (c.adjuntos ? '<span class="chip">' + c.adjuntos + (c.adjuntos === 1 ? " adjunto" : " adjuntos") + "</span>" : "");
+        (c.adjuntos ? '<span class="chip">' + c.adjuntos + (c.adjuntos === 1 ? " adjunto" : " adjuntos") + "</span>" : "") +
+        (sg ? '<span class="chip ' + (espera ? "co-seg" : "co-vence") + '">' + (espera ? "Seguimiento " : "Tocaba seguimiento ") + esc(diaHora(sg.fecha)) + "</span>" : "");
       var aviso = c.push ? (c.push.enviados ? "Aviso push a " + c.push.enviados + (c.push.enviados === 1 ? " celular" : " celulares") : "Sin celulares con avisos push") : "";
-      if (atendido && c.atendidoPor) aviso = (aviso ? aviso + " · " : "") + "Atendido por " + c.atendidoPor + (c.atendido ? " " + cuandoCreado(c.atendido) : "");
-      return '<article class="card' + (atendido ? " atendida" : "") + (c.uid === focoCorreo ? " foco" : "") + '" id="cor-' + c.uid + '">' +
-        '<div class="r1"><span class="folio">' + esc(cuandoCreado(c.recibido)) + '</span><span class="estado">' + (atendido ? "Atendido" : "Pendiente") + "</span></div>" +
+      if (c.estado === "atendido" && c.atendidoPor && !espera) aviso = (aviso ? aviso + " · " : "") + "Atendido por " + c.atendidoPor + (c.atendido ? " " + cuandoCreado(c.atendido) : "");
+      if (espera) aviso = (aviso ? aviso + " · " : "") + "Seguimiento puesto por " + sg.por;
+      if (c.archivado) aviso = (aviso ? aviso + " · " : "") + "Archivado" + (c.archivadoPor ? " por " + c.archivadoPor : "") + " " + cuandoCreado(c.archivado);
+      return '<article class="card' + (atendido ? " atendida" : "") + (c.importante ? " imp" : "") + (c.uid === focoCorreo ? " foco" : "") + '" id="cor-' + c.uid + '">' +
+        '<div class="r1"><span class="folio">' + esc(cuandoCreado(c.recibido)) + '</span><span class="der"><span class="estado' + (espera ? " seg" : "") + '">' + estadoTxt + "</span>" +
+        '<button type="button" class="estrella" data-cor="' + c.uid + '" data-imp="' + (c.importante ? "0" : "1") + '" aria-pressed="' + (c.importante ? "true" : "false") + '" title="' +
+        (c.importante ? "Quitar de importantes" : "Marcar como importante") + '" aria-label="Importante">' + (c.importante ? "★" : "☆") + "</button></span></div>" +
         "<h3>" + esc(quien) + "</h3>" +
         "<div>" + chips + "</div>" +
         (c.resumen ? '<div class="resumen">' + esc(c.resumen) + "</div>" : "") +
         "<dl>" + (c.de.correo ? "<dt>Correo</dt><dd>" + esc(c.de.correo) + "</dd>" : "") +
         "<dt>Asunto</dt><dd>" + esc(asunto || "(sin asunto)") + "</dd></dl>" +
         (c.extracto ? "<details><summary>Ver lo que escribió</summary><div class=\"extracto\">" + esc(c.extracto) + "</div></details>" : "") +
+        (sg && sg.nota ? '<div class="nota-c">Seguimiento: ' + esc(sg.nota) + "</div>" : "") +
         (aviso ? '<div class="aviso">' + esc(aviso) + "</div>" : "") +
         '<div class="acts">' +
         (c.de.correo ? '<a class="btn prim" href="mailto:' + encodeURIComponent(c.de.correo).replace(/%40/g, "@") + "?subject=" + encodeURIComponent(re) + '">Contestar</a>' : "") +
-        (c.automatico && !c.interno
+        (c.archivado ? "" : c.automatico && !c.interno
           ? '<button type="button" class="btn out" data-cor="' + c.uid + '" data-noauto="1">No es automático</button>'
-          : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-estado="' + (atendido ? "pendiente" : "atendido") + '">' + (atendido ? "Volver a pendiente" : "Marcar atendido") + "</button>") +
-        "</div></article>";
+          : espera ? ""
+          : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-estado="' + (c.estado === "atendido" ? "pendiente" : "atendido") + '">' + (c.estado === "atendido" ? "Volver a pendiente" : "Marcar atendido") + "</button>") +
+        (c.automatico || c.interno ? "" : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-segabrir="1">' + (espera ? "Cambiar seguimiento" : "Seguimiento") + "</button>") +
+        '<button type="button" class="btn out" data-cor="' + c.uid + '" data-arch="' + (c.archivado ? "0" : "1") + '">' + (c.archivado ? "Sacar del archivo" : "Archivar") + "</button>" +
+        "</div>" +
+        (segAbierto === c.uid ? formSeguimiento(c) : "") +
+        "</article>";
     }).join("");
+    if (prevF && $("sf-" + segAbierto)) [].forEach.call($("sf-" + segAbierto).querySelectorAll("input"), function (i, k) { if (prevF[k] != null) i.value = prevF[k]; });
     if (focoCorreo) {
       var el = $("cor-" + focoCorreo);
       if (el) { el.scrollIntoView({ block: "center" }); focoCorreo = 0; }
     }
   }
+  function formSeguimiento(c) {
+    var sg = c.seguimiento && !c.seguimiento.avisado ? c.seguimiento : null;
+    var v = sg ? fechaLocalInput(new Date(sg.fecha)) : "";
+    return '<div class="seg-f" id="sf-' + c.uid + '">' +
+      '<div class="rap"><button type="button" data-cor="' + c.uid + '" data-segdias="1">Mañana</button><button type="button" data-cor="' + c.uid + '" data-segdias="3">En 3 días</button>' +
+      '<button type="button" data-cor="' + c.uid + '" data-segdias="7">En 1 semana</button><button type="button" data-cor="' + c.uid + '" data-segdias="14">En 2 semanas</button></div>' +
+      '<input type="datetime-local" step="300" aria-label="Fecha y hora del seguimiento" value="' + esc(v) + '" min="' + esc(fechaLocalInput(new Date(Date.now() + 120000))) + '">' +
+      '<input type="text" maxlength="200" placeholder="Nota (opcional): p. ej. volver a escribir a compras" aria-label="Nota del seguimiento" value="' + esc(sg && sg.nota || "") + '">' +
+      '<div class="acts"><button type="button" class="btn prim" data-cor="' + c.uid + '" data-segok="1">Guardar seguimiento</button>' +
+      (sg ? '<button type="button" class="btn out" data-cor="' + c.uid + '" data-segquitar="1">Quitar seguimiento</button>' : "") +
+      '<button type="button" class="btn out" data-cor="' + c.uid + '" data-segcerrar="1">Cancelar</button></div></div>';
+  }
   $("fCor").addEventListener("click", function (e) { var b = e.target.closest("button"); if (!b) return; cor.filtro = b.dataset.v; marcarSeg("fCor", b.dataset.v); pintarCorreos(); });
   $("listaCor").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-cor]");
     if (!b) return;
+    var uid = Number(b.dataset.cor), cuerpo;
+    if (b.dataset.segabrir) { segAbierto = segAbierto === uid ? 0 : uid; pintarCorreos(); var f0 = $("sf-" + uid); if (f0) f0.querySelector("input").focus(); return; }
+    if (b.dataset.segcerrar) { segAbierto = 0; pintarCorreos(); return; }
+    if (b.dataset.segdias) {
+      var d = new Date(); d.setDate(d.getDate() + Number(b.dataset.segdias)); d.setHours(9, 0, 0, 0);
+      $("sf-" + uid).querySelector('input[type="datetime-local"]').value = fechaLocalInput(d);
+      return;
+    }
+    if (b.dataset.segok) {
+      var f = $("sf-" + uid), v = f.querySelector('input[type="datetime-local"]').value, cuando = v ? new Date(v) : null;
+      if (!cuando || isNaN(cuando.getTime())) { $("corMeta").textContent = "Elige la fecha y hora del seguimiento"; return; }
+      cuerpo = { accion: "correo-seguimiento", uid: uid, fecha: cuando.toISOString(), nota: f.querySelector('input[type="text"]').value };
+    } else if (b.dataset.segquitar) cuerpo = { accion: "correo-seguimiento", uid: uid, fecha: null };
+    else if (b.dataset.imp) cuerpo = { accion: "correo-importante", uid: uid, importante: b.dataset.imp === "1" };
+    else if (b.dataset.arch) cuerpo = { accion: "correo-archivar", uid: uid, archivar: b.dataset.arch === "1" };
+    else if (b.dataset.noauto) cuerpo = { accion: "correo-no-auto", uid: uid };
+    else cuerpo = { accion: "correo-estado", uid: uid, estado: b.dataset.estado };
     b.disabled = true;
-    var cuerpo = b.dataset.noauto ? { accion: "correo-no-auto", uid: Number(b.dataset.cor) } : { accion: "correo-estado", uid: Number(b.dataset.cor), estado: b.dataset.estado };
     post(cuerpo).then(function (j) {
+      if (b.dataset.segok || b.dataset.segquitar) segAbierto = 0;
       cor.lista = cor.lista.map(function (c) { return c.uid === j.correo.uid ? j.correo : c; });
       pintarCorreos();
     }).catch(function (err) { b.disabled = false; $("corMeta").textContent = err.message; });

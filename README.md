@@ -102,7 +102,10 @@ Cada plantilla de marketing tiene costo en WhatsApp; la cuenta necesita un méto
 
 - La función programada `correo-revisar` corre cada 2 minutos y arranca `/api/correo` (segundo plano), que lee la Bandeja de entrada por la API de correo de Hostinger. La primera vez solo toma el último correo como punto de partida: no avisa de los que ya estaban.
 - Por cada correo nuevo de fuera: quita el historial citado, la IA lo resume en una línea y lo clasifica (pide precio, quiere comprar, le interesa, duda, no le interesa), se guarda y llega el push. Si el correo no estaba leído, se queda como no leído.
-- En el panel, pestaña **Correos**: pendientes, todos y automáticos; «Contestar» abre tu app de correo con «Re:» y el asunto; «Marcar atendido» lo quita de pendientes. «Revisar ahora» no espera los 2 minutos.
+- En el panel, pestaña **Correos**: pendientes, importantes, seguimiento, todos, automáticos y archivados. «Contestar» abre tu app de correo con «Re:» y el asunto; «Marcar atendido» lo quita de pendientes. «Revisar ahora» no espera los 2 minutos.
+- La estrella marca un correo como importante (sale primero). «Archivar» lo quita de las listas del panel, pero no lo borra del buzón; se recupera en Archivados.
+- «Seguimiento» programa un recordatorio (mañana, en 3 días, en 1 o 2 semanas, o fecha y hora) con una nota. Mientras espera, el correo sale de pendientes; a la hora indicada vuelve a pendientes (aunque esté archivado) y llega un push «Seguimiento: …». Lo revisa la misma función de cada 2 minutos.
+- Los acuses de recibo de empresas («recibimos su correo, se turnó al área…») sí avisan. Si la IA marca como automático uno que no lo es, «No es automático» lo pasa a pendientes.
 
 ## Cambiar lo que sabe la IA
 

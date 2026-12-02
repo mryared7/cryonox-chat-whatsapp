@@ -274,6 +274,61 @@ await prueba("acuse de recibo de una empresa: sí avisa; un boletín no, pero se
   assert.equal((await apiPanel("", { accion: "correo-no-auto", uid: 999 })).status, 404);
 });
 
+await prueba("importante, archivar y seguimiento: avisa en la fecha, una sola vez, y lo regresa a pendientes", async () => {
+  pushes = [];
+  let r = await apiPanel("", { accion: "correo-importante", uid: 12, importante: true });
+  assert.equal(r.json.correo.importante, true);
+  r = await apiPanel("", { accion: "correo-importante", uid: 12, importante: false });
+  assert.equal(r.json.correo.importante, undefined);
+
+  r = await apiPanel("", { accion: "correo-archivar", uid: 15, archivar: true });
+  assert.ok(r.json.correo.archivado);
+  assert.equal(r.json.correo.archivadoPor, "Equipo");
+  r = await apiPanel("", { accion: "correo-archivar", uid: 15, archivar: false });
+  assert.equal(r.json.correo.archivado, undefined);
+  assert.equal((await apiPanel("", { accion: "correo-archivar", uid: 999, archivar: true })).status, 404);
+
+  const enDias = (d: number) => new Date(Date.now() + d * 86400000).toISOString();
+  assert.equal((await apiPanel("", { accion: "correo-seguimiento", uid: 12, fecha: new Date(Date.now() - 3600000).toISOString() })).status, 400);
+  assert.equal((await apiPanel("", { accion: "correo-seguimiento", uid: 12, fecha: "mañana" })).status, 400);
+  assert.equal((await apiPanel("", { accion: "correo-seguimiento", uid: 12, fecha: enDias(400) })).status, 400);
+  assert.equal((await apiPanel("", { accion: "correo-seguimiento", uid: 999, fecha: enDias(1) })).status, 404);
+
+  const fecha = enDias(3);
+  r = await apiPanel("", { accion: "correo-seguimiento", uid: 12, fecha, nota: "  Volver a escribir   a compras " });
+  assert.equal(r.status, 200);
+  assert.deepEqual(
+    [r.json.correo.seguimiento.fecha, r.json.correo.seguimiento.nota, r.json.correo.seguimiento.por, r.json.correo.estado],
+    [fecha, "Volver a escribir a compras", "Equipo", "atendido"],
+  );
+  await apiPanel("", { accion: "correo-archivar", uid: 12, archivar: true });
+
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }), { avisados: 0 }, "antes de la fecha no avisa");
+  const despues = new Date(Date.parse(fecha) + 60000);
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 1 });
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 0 }, "no avisa dos veces");
+  assert.deepEqual(
+    pushes.map((p) => [p.title, p.body, p.url, p.tag]),
+    [["Seguimiento: Pedro Ruiz", "Volver a escribir a compras · Pide precio de 4 tambores al mes para 6 tractos; quiere factura.", `${SITIO}/panel#correo=12`, "correo-seg-12"]],
+  );
+  const c12 = (await correo.listarCorreos()).find((c) => c.uid === 12)!;
+  assert.deepEqual([c12.estado, c12.archivado, !!c12.seguimiento?.avisado, c12.seguimiento?.push?.enviados], ["pendiente", undefined, true, 1]);
+  r = await apiPanel("", { accion: "correo-estado", uid: 12, estado: "atendido" });
+  assert.equal(r.json.correo.seguimiento, undefined, "al marcarlo atendido se cierra el seguimiento");
+
+  // Quitar o cambiar la fecha antes de que venza: la fecha vieja ya no avisa.
+  await apiPanel("", { accion: "correo-seguimiento", uid: 16, fecha });
+  r = await apiPanel("", { accion: "correo-seguimiento", uid: 16, fecha: null });
+  assert.equal(r.json.correo.seguimiento, undefined);
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 0 });
+  await apiPanel("", { accion: "correo-seguimiento", uid: 16, fecha });
+  const fecha2 = enDias(10);
+  await apiPanel("", { accion: "correo-seguimiento", uid: 16, fecha: fecha2 });
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 0 });
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, new Date(Date.parse(fecha2) + 60000)), { avisados: 1 });
+  assert.equal(pushes.at(-1)!.title, "Seguimiento: Luis");
+});
+
 await prueba("Claude: si la respuesta se corta por el tope, la vuelve a pedir con más espacio; sin bloques vacíos", async () => {
   const { pedirRespuesta } = await import("../netlify/lib/claude.mts");
   claudeReqs = [];
