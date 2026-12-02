@@ -445,6 +445,11 @@ export async function programarSeguimiento(
     if (iso) {
       const limpia = String(nota || "").replace(/\s+/g, " ").trim().slice(0, 200);
       c.seguimiento = { fecha: iso, por: quien, ...(limpia ? { nota: limpia } : {}) };
+      // Si se le da seguimiento, no es un correo automático (así vuelve a pendientes a la fecha).
+      if (c.automatico) {
+        c.automatico = false;
+        if (c.tipo === "automatico") c.tipo = "otro";
+      }
       c.estado = "atendido"; // en espera hasta la fecha
       c.atendido = ahora.toISOString();
       c.atendidoPor = quien;

@@ -495,7 +495,7 @@
   // ---------- Versión del panel ----------
   // Debe coincidir con /panel-version.json (lo revisa la prueba). Si la app quedó abierta con una versión
   // vieja (por ejemplo en iPad, que la deja en memoria), se recarga sola al volver a ella.
-  var VERSION = "1.3.0", VERSION_FECHA = "1 dic 2026";
+  var VERSION = "1.3.1", VERSION_FECHA = "1 dic 2026";
   [].forEach.call(document.querySelectorAll(".verTxt"), function (el) { el.textContent = "Versión " + VERSION + " · " + VERSION_FECHA; });
   function ocupado() {
     var a = document.activeElement;
@@ -1458,7 +1458,7 @@
           ? '<button type="button" class="btn out" data-cor="' + c.uid + '" data-noauto="1">No es automático</button>'
           : espera ? ""
           : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-estado="' + (c.estado === "atendido" ? "pendiente" : "atendido") + '">' + (c.estado === "atendido" ? "Volver a pendiente" : "Marcar atendido") + "</button>") +
-        (c.automatico || c.interno ? "" : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-segabrir="1">' + (espera ? "Cambiar seguimiento" : "Seguimiento") + "</button>") +
+        (c.interno ? "" : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-segabrir="1">' + (espera ? "Cambiar seguimiento" : "Seguimiento") + "</button>") +
         '<button type="button" class="btn out" data-cor="' + c.uid + '" data-arch="' + (c.archivado ? "0" : "1") + '">' + (c.archivado ? "Sacar del archivo" : "Archivar") + "</button>" +
         "</div>" +
         (segAbierto === c.uid ? formSeguimiento(c) : "") +

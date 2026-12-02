@@ -327,6 +327,13 @@ await prueba("importante, archivar y seguimiento: avisa en la fecha, una sola ve
   assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 0 });
   assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, new Date(Date.parse(fecha2) + 60000)), { avisados: 1 });
   assert.equal(pushes.at(-1)!.title, "Seguimiento: Luis");
+
+  // A un correo marcado como automático también se le puede dar seguimiento: deja de ser automático.
+  r = await apiPanel("", { accion: "correo-seguimiento", uid: 13, fecha });
+  assert.deepEqual([r.json.correo.automatico, r.json.correo.tipo, r.json.correo.estado], [false, "otro", "atendido"]);
+  assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 1 });
+  const c13 = (await correo.listarCorreos()).find((c) => c.uid === 13)!;
+  assert.deepEqual([c13.automatico, c13.estado], [false, "pendiente"]);
 });
 
 await prueba("Claude: si la respuesta se corta por el tope, la vuelve a pedir con más espacio; sin bloques vacíos", async () => {
