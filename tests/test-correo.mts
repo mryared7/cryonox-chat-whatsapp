@@ -31,6 +31,8 @@ let bandeja: Msg[] = [];
 let parches: { uid: number; body: any }[] = [];
 let claudeReqs: any[] = [];
 let autorizaciones: string[] = [];
+let enviados: any[] = [];
+let fallaEnvio = "";
 const realFetch = globalThis.fetch;
 
 (globalThis as any).fetch = async (input: any, init: any = {}) => {
@@ -58,6 +60,15 @@ const realFetch = globalThis.fetch;
     if (m) {
       const x = bandeja.find((b) => b.uid === Number(m![1]));
       return x ? Response.json({ data: { text: x.texto, html: "" } }) : Response.json({ error: "No", code: "ERR_MESSAGE_NOT_FOUND" }, { status: 404 });
+    }
+    if (ruta === "/mailboxes/AC1/send" && metodo === "POST") {
+      const body = JSON.parse(init.body);
+      if (fallaEnvio) return Response.json({ error: "Falla", code: fallaEnvio }, { status: 500 });
+      if (body.inReplyTo && !bandeja.some((b) => b.uid === body.inReplyTo.uid)) {
+        return Response.json({ error: "Message not found", code: "ERR_NOT_FOUND" }, { status: 404 });
+      }
+      enviados.push(body);
+      return new Response(null, { status: 204 });
     }
     m = ruta.match(/^\/mailboxes\/AC1\/folders\/INBOX\/messages\/(\d+)$/);
     if (m && metodo === "PATCH") {
@@ -334,6 +345,49 @@ await prueba("importante, archivar y seguimiento: avisa en la fecha, una sola ve
   assert.deepEqual(await correo.revisarSeguimientos(SITIO, { push }, despues), { avisados: 1 });
   const c13 = (await correo.listarCorreos()).find((c) => c.uid === 13)!;
   assert.deepEqual([c13.automatico, c13.estado], [false, "pendiente"]);
+});
+
+await prueba("contestar desde el panel: sale de ventas@ ligado al original, lo marca atendido y pone seguimiento", async () => {
+  enviados = [];
+  pushes = [];
+  const vendedor = { nombre: "Yared Del Castillo", vendedor: true };
+  assert.deepEqual(await correo.contestarCorreo(17, { texto: "   " }, vendedor), { error: "Escribe la respuesta", status: 400 });
+  assert.equal((await correo.contestarCorreo(17, { texto: "Hola", cc: "compras@paquetexpress, x" }, vendedor)).status, 400);
+  assert.equal((await correo.contestarCorreo(999, { texto: "Hola" }, vendedor)).status, 404);
+  assert.equal(enviados.length, 0);
+
+  const seg = new Date(Date.now() + 7 * 86400000).toISOString();
+  const r = await correo.contestarCorreo(
+    17,
+    { texto: "Buen día:\r\n\r\nGracias por confirmar.", cc: "Compras@Paquetexpress.com.mx; compras@paquetexpress.com.mx", seguimiento: seg },
+    vendedor,
+  );
+  assert.ok(r.correo, r.error);
+  assert.equal(enviados.length, 1);
+  const e = enviados[0];
+  assert.deepEqual([e.to, e.cc, e.subject, e.displayName, e.inReplyTo], [
+    ["agentecc58@paquetexpress.com.mx"],
+    ["compras@paquetexpress.com.mx"],
+    "RE: Urea automotriz para su flotilla",
+    "Yared Del Castillo · Cryonox",
+    { uid: 17, folder: "INBOX" },
+  ]);
+  assert.match(e.text, /^Buen día:\n\nGracias por confirmar\.\n\nEl .+, agentecc58@paquetexpress\.com\.mx escribió:\n> Confirmo de recibido/);
+  const c = r.correo!;
+  assert.deepEqual([c.estado, c.atendidoPor, c.respuestas?.length, c.respuestas?.[0].por, c.seguimiento?.fecha], ["atendido", "Yared Del Castillo", 1, "Yared Del Castillo", seg]);
+
+  // Por el panel, como equipo; si el original ya no está en la Bandeja, se manda sin ligar.
+  bandeja = bandeja.filter((b) => b.uid !== 16);
+  const p = await apiPanel("", { accion: "correo-contestar", uid: 16, texto: "Con gusto le mando la información.", asunto: "Información de urea" });
+  assert.equal(p.status, 200, JSON.stringify(p.json));
+  assert.deepEqual([enviados[1].subject, enviados[1].displayName, enviados[1].inReplyTo, enviados[1].to], ["Información de urea", "Cryonox", undefined, ["luis@taller.mx"]]);
+
+  fallaEnvio = "ERR_INTERNAL";
+  const f = await apiPanel("", { accion: "correo-contestar", uid: 12, texto: "Hola" });
+  assert.equal(f.status, 502);
+  assert.match(f.json.error, /No se pudo enviar/);
+  fallaEnvio = "";
+  assert.equal((await correo.listarCorreos()).find((x) => x.uid === 12)!.respuestas, undefined, "si falla no se registra");
 });
 
 await prueba("Claude: si la respuesta se corta por el tope, la vuelve a pedir con más espacio; sin bloques vacíos", async () => {

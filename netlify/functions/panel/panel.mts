@@ -30,6 +30,7 @@ import { MODELO_DEFAULT } from "../../lib/claude.mts";
 import {
   archivarCorreo,
   buzonCorreo,
+  contestarCorreo,
   correoConfigurado,
   dispararRevisionCorreo,
   leerEstadoCorreo,
@@ -119,6 +120,11 @@ export default async (req: Request, context: Context) => {
         const r = await programarSeguimiento(Number(body.uid), fecha, String(body.nota || ""), quien.nombre);
         if (!r.correo) return json({ error: r.error }, r.status || 400);
         return json({ ok: true, correo: r.correo });
+      }
+      if (accion === "correo-contestar") {
+        const r = await contestarCorreo(Number(body.uid), body, quien);
+        if (!r.correo) return json({ error: r.error }, r.status || 400);
+        return json({ ok: true, correo: r.correo, ...(r.aviso ? { aviso: r.aviso } : {}) });
       }
       if (accion === "correo-revisar") {
         if (!correoConfigurado()) return json({ error: "Falta configurar CORREO_API_TOKEN en Netlify" }, 400);

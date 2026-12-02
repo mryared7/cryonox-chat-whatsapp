@@ -64,7 +64,10 @@ export type Correo = {
   archivado?: string; // se quitó de las listas del panel (el correo sigue en el buzón)
   archivadoPor?: string;
   seguimiento?: Seguimiento;
+  respuestas?: Respuesta[]; // lo que se le contestó desde el panel
 };
+
+export type Respuesta = { fecha: string; por: string; asunto: string; texto: string; cc?: string[] };
 
 export type Seguimiento = {
   fecha: string; // cuándo avisar (ISO)
@@ -515,6 +518,106 @@ export async function revisarSeguimientos(sitio: string, deps: Dependencias = {}
     }
   }
   return { avisados };
+}
+
+// ---------- Contestar desde el panel ----------
+
+const RE_CORREO = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i;
+
+function citarOriginal(c: Correo): string {
+  if (!c.extracto) return "";
+  const fecha = new Intl.DateTimeFormat("es-MX", {
+    timeZone: "America/Mexico_City",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date(c.recibido));
+  const quien = c.de.nombre ? `${c.de.nombre} <${c.de.correo}>` : c.de.correo;
+  const lineas = c.extracto.split("\n").map((l) => `> ${l}`.trimEnd());
+  return `\n\nEl ${fecha}, ${quien} escribió:\n${lineas.join("\n")}`;
+}
+
+/**
+ * Manda la respuesta desde el buzón de ventas (queda copia en Enviados) como respuesta al correo
+ * original, lo marca atendido y, si se pide, programa un seguimiento.
+ */
+export async function contestarCorreo(
+  uid: number,
+  datos: { texto?: unknown; asunto?: unknown; cc?: unknown; seguimiento?: unknown },
+  quien: { nombre: string; vendedor?: boolean },
+  ahora = new Date(),
+): Promise<{ correo?: Correo; error?: string; status?: number; aviso?: string }> {
+  if (!correoConfigurado()) return { error: "Falta configurar CORREO_API_TOKEN en Netlify", status: 400 };
+  if (!Number.isInteger(uid) || uid < 1) return { error: "No existe el correo", status: 404 };
+  const store = almacen();
+  const c = (await store.get(llaveCorreo(uid), { type: "json" }).catch(() => null)) as Correo | null;
+  if (!c) return { error: "No existe el correo", status: 404 };
+  if (!c.de.correo || !RE_CORREO.test(c.de.correo)) return { error: "El correo no trae una dirección para contestar", status: 400 };
+
+  const texto = String(datos.texto ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!texto) return { error: "Escribe la respuesta", status: 400 };
+  if (texto.length > 20000) return { error: "La respuesta es demasiado larga", status: 400 };
+  const asuntoBase = /^\s*(re|rv)\s*:/i.test(c.asunto) ? c.asunto : `Re: ${c.asunto || ""}`.trim();
+  const asunto = (String(datos.asunto ?? "").replace(/\s+/g, " ").trim() || asuntoBase).slice(0, 240);
+  const ccDado = Array.isArray(datos.cc) ? datos.cc : String(datos.cc ?? "").split(/[,;\s]+/);
+  const cc = [...new Set(ccDado.map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+  const ccMal = cc.filter((x) => !RE_CORREO.test(x));
+  if (ccMal.length) return { error: `Revisa la copia: ${ccMal.join(", ")}`.slice(0, 200), status: 400 };
+  if (cc.length > 10) return { error: "Máximo 10 correos en copia", status: 400 };
+
+  let buzonId: string;
+  try {
+    const est = await leerEstadoCorreo();
+    buzonId = est?.buzonId && est.buzon === buzonCorreo() ? est.buzonId : await idBuzon();
+  } catch (err) {
+    return { error: String((err as Error)?.message || err).slice(0, 300), status: 502 };
+  }
+  const envio = {
+    to: [c.de.correo],
+    ...(cc.length ? { cc } : {}),
+    subject: asunto,
+    text: texto + citarOriginal(c),
+    displayName: quien.vendedor ? `${quien.nombre} · Cryonox` : "Cryonox",
+  };
+  const ruta = `/mailboxes/${encodeURIComponent(buzonId)}/send`;
+  try {
+    await api(ruta, { method: "POST", body: { ...envio, inReplyTo: { uid, folder: CARPETA } } });
+  } catch (err) {
+    const m = String((err as Error)?.message || err);
+    // Si el original ya no está en la Bandeja (lo movieron), se manda igual, sin ligarlo.
+    if (!/\b404\b|NOT_FOUND/.test(m)) return { error: `No se pudo enviar: ${m}`.slice(0, 300), status: 502 };
+    try {
+      await api(ruta, { method: "POST", body: envio });
+    } catch (err2) {
+      return { error: `No se pudo enviar: ${String((err2 as Error)?.message || err2)}`.slice(0, 300), status: 502 };
+    }
+  }
+  console.log(JSON.stringify({ evento: "correo_enviado", uid, cc: cc.length }));
+
+  const fecha = ahora.toISOString();
+  let correo = await escribirJSON<Correo>(llaveCorreo(uid), (x) => {
+    if (!x) return null;
+    x.respuestas = [...(x.respuestas || []), { fecha, por: quien.nombre, asunto, texto: texto.slice(0, 4000), ...(cc.length ? { cc } : {}) }].slice(-20);
+    x.estado = "atendido";
+    x.atendido = fecha;
+    x.atendidoPor = quien.nombre;
+    if (x.automatico) {
+      x.automatico = false;
+      if (x.tipo === "automatico") x.tipo = "otro";
+    }
+    if (x.seguimiento?.avisado) delete x.seguimiento;
+    return x;
+  });
+  let aviso: string | undefined;
+  if (datos.seguimiento) {
+    const r = await programarSeguimiento(uid, String(datos.seguimiento), "", quien.nombre, ahora);
+    if (r.correo) correo = r.correo;
+    else aviso = `Se envió, pero no se pudo poner el seguimiento: ${r.error}`;
+  }
+  return correo ? { correo, ...(aviso ? { aviso } : {}) } : { error: "Se envió, pero no se encontró el correo", status: 500 };
 }
 
 /** Arranca la revisión en segundo plano (responde 202 al instante). */

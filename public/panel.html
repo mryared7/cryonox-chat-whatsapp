@@ -304,6 +304,11 @@
   .seg-f .rap button{border:1px solid #C3CCD8;background:#fff;border-radius:8px;padding:6px 10px;font-weight:700;font-size:13px;color:var(--tinta)}
   .seg-f input{width:100%;padding:9px 11px;border:1px solid #C3CCD8;border-radius:10px;font:inherit;font-size:14px;background:#fff;box-sizing:border-box}
   .seg-f input:focus{outline:2px solid var(--cyan);border-color:var(--cyan)}
+  .seg-f textarea,.seg-f select{width:100%;padding:9px 11px;border:1px solid #C3CCD8;border-radius:10px;font:inherit;font-size:14px;background:#fff;box-sizing:border-box}
+  .seg-f textarea{min-height:220px;resize:vertical;line-height:1.45}
+  .seg-f textarea:focus,.seg-f select:focus{outline:2px solid var(--cyan);border-color:var(--cyan)}
+  .seg-f .para{font-size:13.5px}.seg-f .para b{overflow-wrap:anywhere}
+  .card.ancha{grid-column:1/-1}
   .card .resumen{font-size:15px;font-weight:700;line-height:1.35}
   .card details summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--navy)}
   .extracto{white-space:pre-wrap;font-size:13.5px;line-height:1.45;background:#F6F8FB;border-radius:10px;padding:10px 12px;max-height:280px;overflow:auto;margin:8px 0 0;overflow-wrap:anywhere}
@@ -495,7 +500,7 @@
   // ---------- Versión del panel ----------
   // Debe coincidir con /panel-version.json (lo revisa la prueba). Si la app quedó abierta con una versión
   // vieja (por ejemplo en iPad, que la deja en memoria), se recarga sola al volver a ella.
-  var VERSION = "1.3.1", VERSION_FECHA = "1 dic 2026";
+  var VERSION = "1.4.0", VERSION_FECHA = "1 dic 2026";
   [].forEach.call(document.querySelectorAll(".verTxt"), function (el) { el.textContent = "Versión " + VERSION + " · " + VERSION_FECHA; });
   function ocupado() {
     var a = document.activeElement;
@@ -1378,7 +1383,7 @@
     if (f === "auto") return (c.automatico || c.interno) && !c.archivado;
     return !c.automatico && !c.archivado;
   }
-  var segAbierto = 0;
+  var segAbierto = 0, respAbierto = 0;
   function cargarCorreos(silencioso) {
     if (!silencioso) $("corMeta").textContent = "Cargando…";
     return api("?vista=correos").then(function (j) {
@@ -1424,7 +1429,11 @@
       return;
     }
     // Si el formulario de seguimiento está abierto, se conserva lo que ya se escribió al repintar.
-    var fAb = segAbierto && $("sf-" + segAbierto), prevF = fAb ? [].map.call(fAb.querySelectorAll("input"), function (i) { return i.value; }) : null;
+    var prevF = {};
+    [["sf-", segAbierto], ["rf-", respAbierto]].forEach(function (x) {
+      var f = x[1] && $(x[0] + x[1]);
+      if (f) prevF[x[0] + x[1]] = [].map.call(f.querySelectorAll("input,textarea,select"), function (i) { return i.value; });
+    });
     $("listaCor").innerHTML = lista.map(function (c) {
       var atendido = c.estado === "atendido" || !!c.archivado;
       var sg = c.seguimiento, espera = sg && !sg.avisado;
@@ -1438,9 +1447,11 @@
         (sg ? '<span class="chip ' + (espera ? "co-seg" : "co-vence") + '">' + (espera ? "Seguimiento " : "Tocaba seguimiento ") + esc(diaHora(sg.fecha)) + "</span>" : "");
       var aviso = c.push ? (c.push.enviados ? "Aviso push a " + c.push.enviados + (c.push.enviados === 1 ? " celular" : " celulares") : "Sin celulares con avisos push") : "";
       if (c.estado === "atendido" && c.atendidoPor && !espera) aviso = (aviso ? aviso + " · " : "") + "Atendido por " + c.atendidoPor + (c.atendido ? " " + cuandoCreado(c.atendido) : "");
+      var ult = c.respuestas && c.respuestas.length ? c.respuestas[c.respuestas.length - 1] : null;
+      if (ult) aviso = (aviso ? aviso + " · " : "") + "Le contestó " + ult.por + " " + cuandoCreado(ult.fecha) + (c.respuestas.length > 1 ? " (" + c.respuestas.length + " respuestas)" : "");
       if (espera) aviso = (aviso ? aviso + " · " : "") + "Seguimiento puesto por " + sg.por;
       if (c.archivado) aviso = (aviso ? aviso + " · " : "") + "Archivado" + (c.archivadoPor ? " por " + c.archivadoPor : "") + " " + cuandoCreado(c.archivado);
-      return '<article class="card' + (atendido ? " atendida" : "") + (c.importante ? " imp" : "") + (c.uid === focoCorreo ? " foco" : "") + '" id="cor-' + c.uid + '">' +
+      return '<article class="card' + (atendido ? " atendida" : "") + (c.importante ? " imp" : "") + (respAbierto === c.uid ? " ancha" : "") + (c.uid === focoCorreo ? " foco" : "") + '" id="cor-' + c.uid + '">' +
         '<div class="r1"><span class="folio">' + esc(cuandoCreado(c.recibido)) + '</span><span class="der"><span class="estado' + (espera ? " seg" : "") + '">' + estadoTxt + "</span>" +
         '<button type="button" class="estrella" data-cor="' + c.uid + '" data-imp="' + (c.importante ? "0" : "1") + '" aria-pressed="' + (c.importante ? "true" : "false") + '" title="' +
         (c.importante ? "Quitar de importantes" : "Marcar como importante") + '" aria-label="Importante">' + (c.importante ? "★" : "☆") + "</button></span></div>" +
@@ -1450,10 +1461,11 @@
         "<dl>" + (c.de.correo ? "<dt>Correo</dt><dd>" + esc(c.de.correo) + "</dd>" : "") +
         "<dt>Asunto</dt><dd>" + esc(asunto || "(sin asunto)") + "</dd></dl>" +
         (c.extracto ? "<details><summary>Ver lo que escribió</summary><div class=\"extracto\">" + esc(c.extracto) + "</div></details>" : "") +
+        (ult ? "<details><summary>Ver lo que le contestamos</summary><div class=\"extracto\">" + esc(ult.texto) + "</div></details>" : "") +
         (sg && sg.nota ? '<div class="nota-c">Seguimiento: ' + esc(sg.nota) + "</div>" : "") +
         (aviso ? '<div class="aviso">' + esc(aviso) + "</div>" : "") +
         '<div class="acts">' +
-        (c.de.correo ? '<a class="btn prim" href="mailto:' + encodeURIComponent(c.de.correo).replace(/%40/g, "@") + "?subject=" + encodeURIComponent(re) + '">Contestar</a>' : "") +
+        (c.de.correo ? '<button type="button" class="btn prim" data-cor="' + c.uid + '" data-respabrir="1">Contestar</button>' : "") +
         (c.archivado ? "" : c.automatico && !c.interno
           ? '<button type="button" class="btn out" data-cor="' + c.uid + '" data-noauto="1">No es automático</button>'
           : espera ? ""
@@ -1461,14 +1473,36 @@
         (c.interno ? "" : '<button type="button" class="btn out" data-cor="' + c.uid + '" data-segabrir="1">' + (espera ? "Cambiar seguimiento" : "Seguimiento") + "</button>") +
         '<button type="button" class="btn out" data-cor="' + c.uid + '" data-arch="' + (c.archivado ? "0" : "1") + '">' + (c.archivado ? "Sacar del archivo" : "Archivar") + "</button>" +
         "</div>" +
+        (respAbierto === c.uid ? formRespuesta(c, re) : "") +
         (segAbierto === c.uid ? formSeguimiento(c) : "") +
         "</article>";
     }).join("");
-    if (prevF && $("sf-" + segAbierto)) [].forEach.call($("sf-" + segAbierto).querySelectorAll("input"), function (i, k) { if (prevF[k] != null) i.value = prevF[k]; });
+    Object.keys(prevF).forEach(function (id) {
+      var f = $(id); if (!f) return;
+      [].forEach.call(f.querySelectorAll("input,textarea,select"), function (i, k) { if (prevF[id][k] != null) i.value = prevF[id][k]; });
+    });
     if (focoCorreo) {
       var el = $("cor-" + focoCorreo);
       if (el) { el.scrollIntoView({ block: "center" }); focoCorreo = 0; }
     }
+  }
+  function firmaCorreo() {
+    return "\n\nSaludos,\n\n" + (yo && yo.vendedor ? yo.nombre + "\n" : "") + "Cryonox · Urea automotriz DEF\nDistribuidora de Tecnologías Automotrices DTA\nWhatsApp: 221 422 7863\nventas@cryonox.mx · cryonox.mx";
+  }
+  function formRespuesta(c, re) {
+    var de = yo && yo.vendedor ? yo.nombre + " · Cryonox" : "Cryonox";
+    var mailto = "mailto:" + encodeURIComponent(c.de.correo).replace(/%40/g, "@") + "?subject=" + encodeURIComponent(re);
+    return '<div class="seg-f" id="rf-' + c.uid + '">' +
+      '<div class="para">Para: <b>' + esc(c.de.nombre ? c.de.nombre + " <" + c.de.correo + ">" : c.de.correo) + "</b></div>" +
+      '<input type="text" maxlength="240" aria-label="Asunto" value="' + esc(re) + '">' +
+      '<input type="text" aria-label="Copia" placeholder="Copia (opcional): correo1@empresa.mx, correo2@empresa.mx">' +
+      '<textarea aria-label="Respuesta">\n' + esc(firmaCorreo()) + "</textarea>" +
+      '<select aria-label="Seguimiento después de enviar"><option value="">Sin seguimiento</option><option value="3">Seguimiento en 3 días</option><option value="7">Seguimiento en 1 semana</option><option value="14">Seguimiento en 2 semanas</option></select>' +
+      '<div class="aviso">Sale de ventas@cryonox.mx como «' + esc(de) + '», ligado al correo original (queda copia en Enviados de Hostinger).</div>' +
+      '<div class="aviso mal" id="rerr-' + c.uid + '" role="alert"></div>' +
+      '<div class="acts"><button type="button" class="btn prim" data-cor="' + c.uid + '" data-respenviar="1">Enviar</button>' +
+      '<button type="button" class="btn out" data-cor="' + c.uid + '" data-respcerrar="1">Cancelar</button>' +
+      '<a class="btn out" href="' + mailto + '">Abrir en mi app de correo</a></div></div>';
   }
   function formSeguimiento(c) {
     var sg = c.seguimiento && !c.seguimiento.avisado ? c.seguimiento : null;
@@ -1487,6 +1521,13 @@
     var b = e.target.closest("button[data-cor]");
     if (!b) return;
     var uid = Number(b.dataset.cor), cuerpo;
+    if (b.dataset.respabrir) {
+      respAbierto = respAbierto === uid ? 0 : uid; pintarCorreos();
+      var t0 = $("rf-" + uid) && $("rf-" + uid).querySelector("textarea");
+      if (t0) { t0.focus(); t0.setSelectionRange(0, 0); t0.scrollTop = 0; }
+      return;
+    }
+    if (b.dataset.respcerrar) { respAbierto = 0; pintarCorreos(); return; }
     if (b.dataset.segabrir) { segAbierto = segAbierto === uid ? 0 : uid; pintarCorreos(); var f0 = $("sf-" + uid); if (f0) f0.querySelector("input").focus(); return; }
     if (b.dataset.segcerrar) { segAbierto = 0; pintarCorreos(); return; }
     if (b.dataset.segdias) {
@@ -1494,7 +1535,15 @@
       $("sf-" + uid).querySelector('input[type="datetime-local"]').value = fechaLocalInput(d);
       return;
     }
-    if (b.dataset.segok) {
+    if (b.dataset.respenviar) {
+      var rf = $("rf-" + uid), campos = rf.querySelectorAll("input"), txt = rf.querySelector("textarea").value, dias = Number(rf.querySelector("select").value);
+      if (!txt.replace(firmaCorreo().trim(), "").trim()) { $("rerr-" + uid).textContent = "Escribe la respuesta antes de enviar"; rf.querySelector("textarea").focus(); return; }
+      $("rerr-" + uid).textContent = "";
+      var segIso = null;
+      if (dias) { var ds = new Date(); ds.setDate(ds.getDate() + dias); ds.setHours(9, 0, 0, 0); segIso = ds.toISOString(); }
+      cuerpo = { accion: "correo-contestar", uid: uid, asunto: campos[0].value, cc: campos[1].value, texto: txt, seguimiento: segIso };
+      b.textContent = "Enviando…";
+    } else if (b.dataset.segok) {
       var f = $("sf-" + uid), v = f.querySelector('input[type="datetime-local"]').value, cuando = v ? new Date(v) : null;
       if (!cuando || isNaN(cuando.getTime())) { $("corMeta").textContent = "Elige la fecha y hora del seguimiento"; return; }
       cuerpo = { accion: "correo-seguimiento", uid: uid, fecha: cuando.toISOString(), nota: f.querySelector('input[type="text"]').value };
@@ -1506,9 +1555,15 @@
     b.disabled = true;
     post(cuerpo).then(function (j) {
       if (b.dataset.segok || b.dataset.segquitar) segAbierto = 0;
+      if (b.dataset.respenviar) respAbierto = 0;
       cor.lista = cor.lista.map(function (c) { return c.uid === j.correo.uid ? j.correo : c; });
       pintarCorreos();
-    }).catch(function (err) { b.disabled = false; $("corMeta").textContent = err.message; });
+      if (b.dataset.respenviar) $("corMeta").textContent = j.aviso || "Respuesta enviada a " + j.correo.de.correo;
+    }).catch(function (err) {
+      b.disabled = false;
+      if (b.dataset.respenviar && $("rerr-" + uid)) { b.textContent = "Enviar"; $("rerr-" + uid).textContent = err.message; return; }
+      $("corMeta").textContent = err.message;
+    });
   });
   $("bCorRevisar").addEventListener("click", function () {
     var b = $("bCorRevisar");
