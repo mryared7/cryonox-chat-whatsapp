@@ -432,6 +432,7 @@
       <div class="bar">
         <button type="button" class="btn prim" id="bNuevaCamp">Nueva campaña</button>
         <button type="button" class="btn out" id="bProbar">Probar la plantilla</button>
+        <button type="button" class="btn out" id="bCampLimpiar" hidden title="Saca del embudo a las empresas que solo entraron por la lista de una campaña y nadie ha tocado">Sacar listas del embudo</button>
         <span class="meta" id="campMeta"></span>
       </div>
       <div class="panelito" id="campNueva" hidden>
@@ -500,7 +501,7 @@
   // ---------- Versión del panel ----------
   // Debe coincidir con /panel-version.json (lo revisa la prueba). Si la app quedó abierta con una versión
   // vieja (por ejemplo en iPad, que la deja en memoria), se recarga sola al volver a ella.
-  var VERSION = "1.4.0", VERSION_FECHA = "1 dic 2026";
+  var VERSION = "1.5.0", VERSION_FECHA = "10 dic 2026";
   [].forEach.call(document.querySelectorAll(".verTxt"), function (el) { el.textContent = "Versión " + VERSION + " · " + VERSION_FECHA; });
   function ocupado() {
     var a = document.activeElement;
@@ -629,7 +630,7 @@
   function cargarEstado() {
     api("?vista=estado").then(function (e) {
       iaOn = !!e.iaActiva; pintarIA();
-      if (e.yo) { yo = e.yo; $("yo").textContent = e.yo.vendedor ? e.yo.nombre : "Equipo"; }
+      if (e.yo) { yo = e.yo; $("yo").textContent = e.yo.vendedor ? e.yo.nombre : "Equipo"; $("bCampLimpiar").hidden = !!e.yo.vendedor; }
       var faltas = [];
       if (!e.clavesVendedores) faltas.push("Embudo: falta CLAVES_VENDEDORES (una clave por vendedor, p. ej. yared:clave1,ricardo:clave2)");
       if (!e.whatsapp.ok) faltas.push("WhatsApp (" + e.whatsapp.proveedor + "): faltan " + e.whatsapp.falta.join(", "));
@@ -1772,6 +1773,18 @@
   ["input", "change"].forEach(function (ev) { $("cnLista").addEventListener(ev, vistaPrevia); });
   $("cnSin").addEventListener("change", vistaPrevia);
   $("cnPlant").addEventListener("change", vistaPrevia);
+  // Las campañas ya no meten su lista al embudo. Esto saca a los que entraron así antes y siguen intactos
+  // (sin vendedor, sin contestar, sin notas del equipo); primero cuenta y pregunta. Solo dirección (clave general).
+  $("bCampLimpiar").addEventListener("click", function () {
+    var b = this; b.disabled = true; $("campMeta").textContent = "Contando…";
+    post({ accion: "campana-limpiar-embudo" }).then(function (j) {
+      if (!j.cuantos) { $("campMeta").textContent = "No hay nada que sacar: en el embudo solo queda quien contestó, ya tiene vendedor o tiene notas del equipo."; return; }
+      if (!confirm("¿Sacar del embudo " + j.cuantos + (j.cuantos === 1 ? " prospecto que solo entró" : " prospectos que solo entraron") + " por la lista de una campaña? No tienen vendedor, no han contestado y nadie les ha puesto notas, siguiente paso ni folios. Las campañas, sus contactos y las conversaciones no se tocan, y quien conteste vuelve a entrar solo.")) { $("campMeta").textContent = ""; return; }
+      $("campMeta").textContent = "Sacando " + j.cuantos + "…";
+      return post({ accion: "campana-limpiar-embudo", aplicar: true }).then(function (r) { $("campMeta").textContent = "Listo: " + (r.cuantos === 1 ? "salió 1" : "salieron " + r.cuantos) + " del embudo."; cargarCRM(); });
+    }).catch(function (err) { $("campMeta").textContent = err.message; }).then(function () { b.disabled = false; });
+  });
+
   $("bNuevaCamp").addEventListener("click", function () { $("campNueva").hidden = false; $("campPrueba").hidden = true; $("cnNombre").focus(); });
   $("cnCancel").addEventListener("click", function () { $("campNueva").hidden = true; });
   $("cnCrear").addEventListener("click", function () {
@@ -1780,7 +1793,7 @@
     post({ accion: "campana-crear", nombre: $("cnNombre").value, plantilla: $("cnPlant").value, repetir: $("cnRep").checked, filas: camp.filas }).then(function (j) {
       $("cnOk").textContent = "";
       $("campNueva").hidden = true; $("cnLista").value = ""; $("cnNombre").value = ""; vistaPrevia();
-      $("campMeta").textContent = "Campaña creada con " + j.campana.total + " contactos" + (j.prospectosNuevos ? " (" + j.prospectosNuevos + " nuevos en el Embudo)" : "") + (j.descartadas.length ? "; " + j.descartadas.length + " descartados" : "") + ". Revísala y dale «Enviar».";
+      $("campMeta").textContent = "Campaña creada con " + j.campana.total + " contactos (entran al Embudo cuando contesten)" + (j.descartadas.length ? "; " + j.descartadas.length + " descartados" : "") + ". Revísala y dale «Enviar».";
       return cargarCampanas(true);
     }).catch(function (err) { $("cnOk").textContent = err.message; $("cnCrear").disabled = false; });
   });

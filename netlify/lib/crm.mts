@@ -1,5 +1,5 @@
-// CRM de ventas de Cryonox: prospectos (los que llegan por WhatsApp, los de las listas de campaña y los que da de
-// alta un vendedor), embudo por etapas,
+// CRM de ventas de Cryonox: prospectos (los que llegan por WhatsApp, los de una lista de campaña cuando contestan y
+// los que da de alta un vendedor), embudo por etapas,
 // vendedor asignado por turno, datos para calificar (los llena la IA con el marcador PERFIL o el vendedor),
 // calificación A/B/C, siguiente paso y bitácora.
 //
@@ -10,6 +10,7 @@
 
 import { almacen, ahoraMX, esperar, sumarDias, telefono10, type Origen, type Resultado, type Solicitud } from "./util.mts";
 import { TIPOS } from "./agencia.mts";
+import { leer as leerConversacion } from "./conversacion.mts";
 import { esVendedor, nombreVendedor, VENDEDORES, type Quien } from "./vendedores.mts";
 
 // ---------- Tipos ----------
@@ -366,6 +367,15 @@ export async function cambiarTurno(id: string, enTurno: boolean): Promise<Turno>
 
 // ---------- Desde WhatsApp ----------
 
+/** Lo que decía la lista de la campaña sobre este número (persona, empresa, municipio); se guarda al mandarle la plantilla. */
+export type ContactoCampana = { campana?: string; nombre?: string; empresa?: string; municipio?: string };
+
+/** Para la IA: de qué empresa es un contacto de campaña que todavía no está en el embudo. */
+export function contextoDeLista(c: ContactoCampana): string | undefined {
+  const partes = [c.nombre && `nombre: ${c.nombre}`, c.empresa && `empresa: ${c.empresa}`, c.municipio && `municipio: ${c.municipio}`].filter(Boolean);
+  return partes.length ? `Datos del prospecto ya registrados (de la lista de la campaña): ${partes.join("; ")}.` : undefined;
+}
+
 export type DesdeWhatsApp = {
   waId: string;
   nombrePerfil: string;
@@ -373,6 +383,7 @@ export type DesdeWhatsApp = {
   perfil?: Partial<Perfil> & { nombre?: string; empresa?: string; municipio?: string };
   sol?: Solicitud | null;
   idConocido?: string; // id del prospecto guardado en la conversación
+  lista?: ContactoCampana | null; // se le mandó una campaña: datos que traía la lista
 };
 
 /** Aplica a un prospecto lo que pasó en la conversación: datos de calificación, solicitud y avance de etapa. */
@@ -439,12 +450,13 @@ function describirPerfil(p: Perfil, campos: readonly string[]): string {
 
 /**
  * Conversación de ventas por WhatsApp → prospecto. Si no existe, lo crea en Contactado y lo asigna por turno.
+ * Quien contesta una campaña entra aquí (la lista ya no se da de alta al crearla), con los datos que traía la lista.
  * Devuelve el prospecto, si es nuevo y a quién quedó asignado. Nunca lanza error al chat: quien llama lo protege.
  */
 export async function desdeWhatsApp(d: DesdeWhatsApp): Promise<{ prospecto: Prospecto; nuevo: boolean; asignado?: boolean }> {
   let id = d.idConocido && ID_RE.test(d.idConocido) ? d.idConocido : (await buscarPorTelefono(d.waId))?.id;
   if (id) {
-    // Un prospecto de lista (campaña) o dado de alta sin vendedor: al contestar se asigna por turno.
+    // Ya estaba en el embudo (alguien lo dio de alta o lo pasó antes) sin vendedor: al contestar se asigna por turno.
     const previo = await leerProspecto(id);
     const vendedor = previo && !previo.vendedor ? await tomarTurno() : "";
     const p = await actualizarProspecto(id, (x) => {
@@ -459,9 +471,20 @@ export async function desdeWhatsApp(d: DesdeWhatsApp): Promise<{ prospecto: Pros
   }
 
   const vendedor = await tomarTurno();
-  const p = nuevo({ id: nuevoId("w", telefono10(d.waId)), fuente: "whatsapp", waId: d.waId, telefono: telefono10(d.waId), vendedor });
+  // Si se le mandó una campaña, entra como «Lista de campaña» y con la persona, empresa y municipio de la lista.
+  const lista = d.lista || null;
+  const p = nuevo({ id: nuevoId("w", telefono10(d.waId)), fuente: lista ? "campana" : "whatsapp", waId: d.waId, telefono: telefono10(d.waId), vendedor });
   p.nombre = p.nombreWA = corto(d.nombrePerfil, 80) || "Cliente de WhatsApp";
-  const llego = d.origen?.tipo === "anuncio" ? `por un anuncio${d.origen.titulo ? ` («${d.origen.titulo}»)` : ""}` : "por WhatsApp";
+  if (lista) {
+    const persona = corto(lista.nombre, 80);
+    if (persona) p.nombre = persona;
+    else if (lista.empresa && p.nombre === "Cliente de WhatsApp") p.nombre = p.nombreWA = "";
+    if (lista.empresa) p.empresa = corto(lista.empresa, 100);
+    if (lista.municipio) p.municipio = corto(lista.municipio, 80);
+  }
+  const llego =
+    (d.origen?.tipo === "anuncio" ? `por un anuncio${d.origen.titulo ? ` («${d.origen.titulo}»)` : ""}` : "por WhatsApp") +
+    (lista ? `: contestó la campaña${lista.campana ? ` «${lista.campana}»` : ""}` : "");
   anotar(p, "IA", `Llegó ${llego}. ${vendedor ? `Asignado por turno a ${nombreVendedor(vendedor)}.` : "Sin asignar: nadie está en turno."}`);
   aplicarWhatsApp(p, d);
   if (await guardarNuevo(p)) return { prospecto: p, nuevo: true };
@@ -478,47 +501,61 @@ export async function desdeWhatsApp(d: DesdeWhatsApp): Promise<{ prospecto: Pros
 
 export type FilaCampana = { telefono: string; nombre: string; empresa: string; municipio: string };
 
-/**
- * Da de alta en el embudo (etapa Identificado, sin vendedor) a los de la lista que todavía no están.
- * Una sola escritura del índice. Devuelve cuántos se crearon.
- */
-export async function altaDesdeCampana(filas: FilaCampana[], campana: { id: string; nombre: string }, quien: Quien): Promise<number> {
-  const indice = await leerIndice();
-  const tels = new Set<string>();
-  for (const r of Object.values(indice)) {
-    if (r.telefono) tels.add(r.telefono);
-    if (r.waId) tels.add(telefono10(r.waId));
-  }
-  const nuevos: Prospecto[] = [];
-  for (const f of filas) {
-    const tel = telefono10(f.telefono);
-    if (!tel || tels.has(tel)) continue;
-    tels.add(tel);
-    const p = nuevo({ id: nuevoId("w", tel), fuente: "campana", telefono: tel, waId: tel.length === 10 ? `52${tel}` : tel });
-    p.nombre = corto(f.nombre, 80);
-    p.empresa = corto(f.empresa, 100);
-    p.municipio = corto(f.municipio, 80);
-    anotar(p, quien.nombre, `Agregado de la lista de la campaña «${campana.nombre}».`);
-    nuevos.push(p);
-  }
-  const store = almacen();
-  const creados: Prospecto[] = [];
-  for (let i = 0; i < nuevos.length; i += 10) {
-    const lote = nuevos.slice(i, i + 10);
-    const r = await Promise.all(lote.map((p) => store.setJSON(llaveProspecto(p.id), p, { onlyIfNew: true })));
-    lote.forEach((p, k) => r[k].modified && creados.push(p));
-  }
-  if (creados.length) {
-    await escribir<{ v: 1; items: Record<string, Resumen> }>(store, LLAVE_INDICE, (i) => {
-      i = i || { v: 1, items: {} };
-      for (const p of creados) i.items[p.id] = resumen(p);
-      return i;
-    });
-  }
-  return creados.length;
+/** Lo único que dejaba en la bitácora el alta de una lista o el envío de una campaña (ninguna nota del equipo ni de la IA). */
+const notaDeCampana = (a: Actividad) => a.quien === "Campaña" || /^Agregado de la lista de la campaña/.test(a.texto);
+
+/** Entró por la lista de una campaña y nadie lo ha tocado: sin vendedor, sin folios, sin siguiente paso, sin datos y solo con notas de la campaña. */
+function soloDeCampana(p: Prospecto): boolean {
+  return (
+    p.fuente === "campana" &&
+    !p.vendedor &&
+    (p.etapa === "identificado" || p.etapa === "contactado") &&
+    !p.folios.length &&
+    !p.siguiente.fecha &&
+    !p.siguiente.texto &&
+    !p.correo &&
+    !p.origen &&
+    !p.perfilManual.length &&
+    !p.calificacionManual &&
+    JSON.stringify(p.perfil) === JSON.stringify(perfilVacio()) &&
+    p.actividad.every(notaDeCampana)
+  );
 }
 
-/** Se le mandó la plantilla de una campaña: pasa a Contactado y queda anotado. */
+/**
+ * Saca del embudo a los que entraron solo por la lista de una campaña y siguen intactos (las campañas ya no dan de alta su lista).
+ * Tampoco saca a quien ya contestó por WhatsApp, aunque no haya quedado asignado. Con `aplicar` en false solo cuenta.
+ * No toca conversaciones ni campañas: si después contestan, vuelven a entrar.
+ */
+export async function quitarListaDeCampana(aplicar: boolean): Promise<{ cuantos: number }> {
+  const indice = await leerIndice();
+  const candidatos = Object.values(indice).filter(
+    (r) => r.fuente === "campana" && !r.vendedor && (r.etapa === "identificado" || r.etapa === "contactado") && !r.folios && !r.siguiente?.fecha,
+  );
+  const store = almacen();
+  const fuera: string[] = [];
+  for (let k = 0; k < candidatos.length; k += 20) {
+    const lote = await Promise.all(
+      candidatos.slice(k, k + 20).map(async (r) => {
+        const p = await leerProspecto(r.id);
+        if (!p || !soloDeCampana(p)) return null;
+        const conv = p.waId ? await leerConversacion(p.waId).catch(() => null) : null;
+        return conv?.mensajes.some((m) => m.rol === "cliente") ? null : p.id;
+      }),
+    );
+    for (const id of lote) if (id) fuera.push(id);
+  }
+  if (!aplicar || !fuera.length) return { cuantos: fuera.length };
+  for (let k = 0; k < fuera.length; k += 20) await Promise.all(fuera.slice(k, k + 20).map((id) => store.delete(llaveProspecto(id))));
+  await escribir<{ v: 1; items: Record<string, Resumen> }>(store, LLAVE_INDICE, (x) => {
+    if (!x) return x;
+    for (const id of fuera) delete x.items[id];
+    return x;
+  });
+  return { cuantos: fuera.length };
+}
+
+/** Se le mandó la plantilla de una campaña a alguien que ya estaba en el embudo: pasa a Contactado y queda anotado. Si no está, no lo crea. */
 export async function alEnviarCampana(telefono: string, waId: string, campana: string): Promise<string | null> {
   const r = await buscarPorTelefono(telefono);
   if (!r) return null;
@@ -532,7 +569,7 @@ export async function alEnviarCampana(telefono: string, waId: string, campana: s
   return p?.id || null;
 }
 
-/** Contestó «No me interesa» o pidió baja: pasa a Perdido (si no era ya cliente). */
+/** Contestó «No me interesa» o pidió baja: si ya estaba en el embudo pasa a Perdido (si no era ya cliente). Si no estaba, no entra. */
 export async function alBajaCampana(waId: string): Promise<void> {
   const r = await buscarPorTelefono(waId);
   if (!r) return;

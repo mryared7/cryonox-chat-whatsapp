@@ -41,7 +41,7 @@ import {
   quitarAutomatico,
 } from "../../lib/correo.mts";
 import { actualizar, leer, nueva, pendientes, resumen, WAID_RE } from "../../lib/conversacion.mts";
-import { accionCRM, alMarcar, alResultado, calificar, ID_RE, leerProspecto, vistaCRM } from "../../lib/crm.mts";
+import { accionCRM, alMarcar, alResultado, calificar, ID_RE, leerProspecto, quitarListaDeCampana, vistaCRM } from "../../lib/crm.mts";
 import { conversacionesSinResponder, esperandoDesde } from "../../lib/pantalla.mts";
 import {
   clavesVapid,
@@ -231,6 +231,11 @@ export default async (req: Request, context: Context) => {
       }
 
       // ----- Campañas -----
+      // Limpieza: saca del embudo a los que solo entraron por la lista de una campaña y nadie ha tocado. Sin `aplicar` solo cuenta.
+      if (accion === "campana-limpiar-embudo") {
+        if (quien.vendedor) return json({ error: "Solo dirección puede sacar las listas del embudo (entra con la clave general)" }, 403);
+        return json({ ok: true, ...(await quitarListaDeCampana(body.aplicar === true)), aplicado: body.aplicar === true });
+      }
       if (accion === "campana-crear") {
         const r = await crearCampana(body, quien);
         if (!r.ok) return json({ error: r.error }, 400);

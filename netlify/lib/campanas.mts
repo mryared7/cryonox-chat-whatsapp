@@ -4,7 +4,8 @@
 // Almacén (Netlify Blobs, el mismo del chat):
 //   camp/<id>            la campaña con su lista de destinatarios y el estado de cada uno
 //   wamid/<hash>         id de un mensaje que salió por la API → campaña y número (para los avisos de entrega)
-//   contactado/<tel10>   a quién ya se le mandó la presentación (para no repetir entre campañas)
+//   contactado/<tel10>   a quién ya se le mandó la presentación (para no repetir entre campañas) y lo que decía la lista de él:
+//                        persona, empresa y municipio, para darlo de alta en el embudo con esos datos si contesta
 //   baja/<tel10>         quién pidió no recibir más mensajes de promoción
 //   envios/<fecha>       cuántas plantillas salieron ese día (límite diario)
 //
@@ -18,7 +19,7 @@
 
 import { createHash } from "node:crypto";
 import { actualizar, leer, nueva, WAID_RE, type Conversacion, type MensajeWA } from "./conversacion.mts";
-import { alBajaCampana, altaDesdeCampana, alEnviarCampana, type FilaCampana } from "./crm.mts";
+import { alBajaCampana, alEnviarCampana, type ContactoCampana, type FilaCampana } from "./crm.mts";
 import { ahoraMX, almacen, escribirJSON, esperar, telefono10, waDesdeTelefono, waIdUnico } from "./util.mts";
 import type { Quien } from "./vendedores.mts";
 import { configurado, enviarPlantilla, enviarTexto } from "./whatsapp.mts";
@@ -219,11 +220,9 @@ export async function crearCampana(
     })),
   };
   await store.setJSON(llaveCampana(c.id), c, { onlyIfNew: true });
-  const prospectosNuevos = await altaDesdeCampana(filas, c, quien).catch((err) => {
-    console.error("No se pudo dar de alta la lista en el embudo", err);
-    return 0;
-  });
-  return { ok: true, campana: c, descartadas, prospectosNuevos };
+  // La lista de una campaña no entra al embudo: se llenaba de empresas a las que solo se les mandó una plantilla.
+  // Entra quien contesta (desdeWhatsApp lo da de alta con los datos de la lista, que quedan en contactado/<tel>).
+  return { ok: true, campana: c, descartadas, prospectosNuevos: 0 };
 }
 
 async function cambiarCampana(id: string, cambio: (c: Campana) => Campana | null): Promise<Campana | null> {
@@ -490,10 +489,26 @@ async function enviarUno(
   const r = await mandarPlantilla(d.tel, clave, valor, sitio, { campana: c.id, nombre: d.nombre || d.empresa });
   if (!r.ok) return { enviado: false, detener: r.detener, cambio: { estado: r.detener ? "pendiente" : "fallido", error: r.error, plantilla: clave } };
   await almacen()
-    .setJSON(llaveContactado(d.tel), { campana: c.nombre, ts: new Date().toISOString() })
+    .setJSON(llaveContactado(d.tel), { campana: c.nombre, ts: new Date().toISOString(), nombre: d.nombre || "", empresa: d.empresa || "", municipio: d.municipio || "" })
     .catch((err) => console.error("No se pudo guardar el contacto", err));
+  // Si el teléfono ya estaba en el embudo (alguien lo pasó antes), se anota ahí el envío; si no, no se crea nada.
   await alEnviarCampana(d.tel, r.waId, c.nombre).catch((err) => console.error("No se pudo reflejar el envío en el embudo", err));
   return { enviado: true, cambio: { estado: "enviado", plantilla: clave, waId: r.waId, msgId: r.id, error: "" } };
+}
+
+/**
+ * Lo que decía la lista de la campaña sobre la persona de esta conversación (null si no se le mandó ninguna campaña).
+ * Sale de contactado/<tel>; a quien se le mandó antes de que se guardaran ahí esos datos se le busca en la campaña misma.
+ */
+export async function contactoDeCampana(conv: Conversacion): Promise<ContactoCampana | null> {
+  const p = [...conv.mensajes].reverse().find((m) => m.tipo === "plantilla" && m.campana);
+  if (!p?.campana) return null;
+  const g = (await almacen().get(llaveContactado(conv.waId), { type: "json" }).catch(() => null)) as ContactoCampana | null;
+  if (g && (g.nombre || g.empresa || g.municipio)) return { campana: g.campana, nombre: g.nombre, empresa: g.empresa, municipio: g.municipio };
+  const c = await leerCampana(p.campana).catch(() => null);
+  const tel = telefono10(conv.waId);
+  const d = c?.destinatarios.find((x) => x.msgId === p.id) || c?.destinatarios.find((x) => telefono10(x.tel) === tel);
+  return { campana: c?.nombre || g?.campana, nombre: d?.nombre, empresa: d?.empresa, municipio: d?.municipio };
 }
 
 // ---------- Avisos de entrega, respuestas y bajas ----------
@@ -567,7 +582,7 @@ export function esNoMeInteresa(m: Pick<MensajeWA, "texto" | "tipo">, c: Conversa
 export const TEXTO_BAJA =
   "Entendido, no le enviaremos más mensajes de promoción. Si más adelante necesita urea automotriz para su diésel, aquí estamos. Gracias.";
 
-/** Da de baja un número: no recibe más campañas, el prospecto pasa a Perdido y se le confirma una vez. */
+/** Da de baja un número: no recibe más campañas, se le confirma una vez y, si ya estaba en el embudo, pasa a Perdido (no entra por darse de baja). */
 export async function darDeBaja(waId: string, motivo: string, confirmar = true): Promise<void> {
   const ahora = new Date().toISOString();
   await almacen()

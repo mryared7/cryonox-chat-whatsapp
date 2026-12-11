@@ -992,6 +992,8 @@ await prueba("CRM: importar las solicitudes de ventas que ya había (sin duplica
 });
 
 // ---------- Campañas, avisos de entrega, bajas y contestar desde el panel ----------
+/** Los prospectos del embudo que salieron de los teléfonos de las listas de prueba (222 111 000x). */
+const enEmbudo = (prospectos: any[]) => prospectos.filter((x) => /^222111000/.test(x.telefono));
 const camp = await import("../netlify/lib/campanas.mts");
 
 function payloadEstados(estados: { id: string; status: string; recipient_id: string; errors?: any[] }[]) {
@@ -1002,7 +1004,7 @@ function payloadEstados(estados: { id: string; status: string; recipient_id: str
 }
 
 let idCamp = "";
-await prueba("campaña: crear con la lista, descartar lo inválido y dar de alta en el embudo", async () => {
+await prueba("campaña: crear con la lista y descartar lo inválido, sin meter la lista al embudo", async () => {
   const r = await api("", {
     accion: "campana-crear",
     nombre: "Talleres prueba",
@@ -1021,9 +1023,8 @@ await prueba("campaña: crear con la lista, descartar lo inválido y dar de alta
   assert.equal(r.json.campana.total, 3);
   assert.equal(r.json.campana.estado, "lista");
   assert.deepEqual(r.json.descartadas.map((d: any) => d.motivo), ["teléfono inválido", "sin nombre ni empresa", "repetido"]);
-  assert.equal(r.json.prospectosNuevos, 3);
-  const p = (await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110001");
-  assert.deepEqual([p.fuente, p.etapa, p.vendedor, p.nombre, p.empresa], ["campana", "identificado", "", "Mario López", "Taller López"]);
+  assert.equal(r.json.prospectosNuevos, 0);
+  assert.equal(enEmbudo((await api("?vista=crm")).json.prospectos).length, 0, "la lista de una campaña no entra al embudo");
   assert.equal((await api("", { accion: "campana-crear", filas: [{ nombre: "X", telefono: "1" }] })).status, 400);
   const lista = await api("?vista=campanas");
   assert.equal(lista.json.campanas[0].cuenta.pendiente, 3);
@@ -1031,7 +1032,7 @@ await prueba("campaña: crear con la lista, descartar lo inválido y dar de alta
   assert.deepEqual(lista.json.plantillas.map((x: any) => x.nombre), ["cryonox_presentacion_urea_contacto", "cryonox_presentacion_urea_empresa"]);
 });
 
-await prueba("campaña: manda la plantilla correcta a cada contacto y lo deja en su conversación y en el embudo", async () => {
+await prueba("campaña: manda la plantilla correcta a cada contacto y lo deja en su conversación, no en el embudo", async () => {
   const r = await api("", { accion: "campana-enviar", id: idCamp });
   assert.equal(r.status, 200);
   assert.equal(r.json.campana.estado, "enviando");
@@ -1055,9 +1056,11 @@ await prueba("campaña: manda la plantilla correcta a cada contacto y lo deja en
   const k = (await camp.leerCampana(idCamp))!;
   assert.equal(k.estado, "terminada");
   assert.deepEqual(k.destinatarios.map((d) => [d.estado, d.waId]), [["enviado", "5212221110001"], ["enviado", "5212221110002"], ["enviado", "5212221110003"]]);
-  const p = (await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110001");
-  assert.equal(p.etapa, "contactado");
-  assert.equal(p.waId, "5212221110001");
+  assert.equal(cv.prospecto, undefined, "mandar la plantilla no liga la conversación a ningún prospecto");
+  assert.equal(enEmbudo((await api("?vista=crm")).json.prospectos).length, 0, "nadie de la lista está en el embudo hasta que contesta");
+  // Lo que decía la lista queda guardado con su teléfono, para cuando conteste.
+  const guardado: any = await util.almacen().get("contactado/2221110001", { type: "json" });
+  assert.deepEqual([guardado.campana, guardado.nombre, guardado.empresa, guardado.municipio], ["Talleres prueba", "Mario López", "Taller López", "Amozoc"]);
   assert.equal(await camp.enviadosHoy(), 3);
 });
 
@@ -1075,7 +1078,7 @@ await prueba("campaña: avisos de entregado y leído (y de mensaje fallido)", as
   assert.equal((await conv.leer(d2.waId!))!.mensajes[0].estado, "fallido");
 });
 
-await prueba("campaña: contesta «Quiero precios» → la IA atiende con el contexto de la presentación y se asigna vendedor", async () => {
+await prueba("campaña: contesta «Quiero precios» → la IA sabe de qué empresa es y entra al embudo con los datos de la lista", async () => {
   const W = "5212221110001";
   await post(payloadMensajes(W, [{ id: "wamid.btn-1", type: "button", button: { text: "Quiero precios", payload: "Quiero precios" } }], "Mario"));
   assert.deepEqual(disparos.at(-1).body, { waId: W, id: "wamid.btn-1" });
@@ -1086,10 +1089,21 @@ await prueba("campaña: contesta «Quiero precios» → la IA atiende con el con
   assert.doesNotMatch(req.system[1].text, /primer mensaje de la conversación/);
   assert.match(JSON.stringify(req.messages), /Mensaje de presentación que Cryonox le mandó a esta persona por campaña/);
   assert.equal(req.messages[0].role, "user", "la plática empieza con una línea del cliente");
-  const p = (await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110001");
-  assert.ok(["yared", "ricardo"].includes(p.vendedor), "al contestar se asigna por turno");
+  assert.match(req.system[1].text, /de la lista de la campaña\): nombre: Mario López; empresa: Taller López; municipio: Amozoc\./, "la IA sabe de qué empresa es aunque todavía no esté en el embudo");
+  const todos = enEmbudo((await api("?vista=crm")).json.prospectos);
+  assert.deepEqual(todos.map((x: any) => x.telefono), ["2221110001"], "solo entra quien contestó");
+  const p = todos[0];
+  assert.ok(["yared", "ricardo"].includes(p.vendedor), "al contestar se asigna por turno, con la regla de siempre");
+  assert.deepEqual([p.fuente, p.etapa, p.nombre, p.empresa, p.waId], ["campana", "contactado", "Mario López", "Taller López", W], "entra con los datos de la lista, no con el nombre del perfil");
   const ficha = (await api(`?vista=prospecto&id=${p.id}`)).json.prospecto;
-  assert.ok(ficha.actividad.some((a: any) => /Contestó por WhatsApp: asignado por turno/.test(a.texto)));
+  assert.equal(ficha.municipio, "Amozoc");
+  assert.ok(ficha.actividad.some((a: any) => /Llegó por WhatsApp: contestó la campaña «Talleres prueba»\. Asignado por turno a /.test(a.texto)));
+  assert.equal((await conv.leer(W))!.prospecto, p.id, "la conversación queda ligada al prospecto");
+  // El segundo mensaje ya usa la ficha del embudo y no crea otro prospecto.
+  await post(payloadMensajes(W, [{ id: "wamid.btn-1b", type: "text", text: { body: "¿y cuánto cuesta la garrafa?" } }], "Mario"));
+  assert.equal(await responder(W, "wamid.btn-1b", SITIO, { esperaMs: 0 }), "respondido");
+  assert.match(claudeReqs.at(-1).system[1].text, /Datos del prospecto ya registrados: nombre: Mario López; empresa: Taller López; municipio: Amozoc/);
+  assert.equal(enEmbudo((await api("?vista=crm")).json.prospectos).length, 1);
 });
 
 await prueba("campaña: «No me interesa» da de baja, contesta una vez, no llama a la IA y la siguiente campaña lo salta", async () => {
@@ -1102,8 +1116,7 @@ await prueba("campaña: «No me interesa» da de baja, contesta una vez, no llam
   assert.ok(c.baja);
   assert.equal(await camp.estaDeBaja("2221110003"), true);
   assert.equal((await camp.leerCampana(idCamp))!.destinatarios[2].estado, "baja");
-  const p = (await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110003");
-  assert.equal(p.etapa, "perdido");
+  assert.equal((await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110003"), undefined, "quien no tiene interés no entra al embudo");
   // Si lo vuelve a tocar, no se le contesta otra vez.
   await post(payloadMensajes(W, [{ id: "wamid.btn-3", type: "button", button: { text: "No me interesa" } }], "Rosa"));
   assert.equal(enviados.length, 1);
@@ -1177,6 +1190,94 @@ await prueba("campaña: si la IA registra «Pidió baja», ya no recibe campaña
   assert.equal(await responder(W, "wamid.rosa-1", SITIO, { esperaMs: 0 }), "respondido");
   assert.equal(await camp.estaDeBaja("2221110005"), true);
   assert.equal(enviados.filter((e) => e.body?.text?.body === camp.TEXTO_BAJA).length, 0, "la IA ya lo confirmó; no se manda otro mensaje");
+  assert.equal((await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110005"), undefined, "quien pide baja sin estar en el embudo no entra");
+  assert.equal((await conv.leer(W))!.prospecto, undefined);
+});
+
+await prueba("campaña: si el teléfono ya estaba en el embudo, se liga a ese prospecto y no se duplica", async () => {
+  const alta = await api("", { accion: "prospecto-alta", datos: { nombre: "Hugo Paz", empresa: "Fletes Paz", telefono: "2221110006", fuente: "calle" }, nota: "Lo visité en su patio" });
+  assert.equal(alta.status, 200, JSON.stringify(alta.json));
+  const id = alta.json.prospecto.id;
+  const r = await api("", { accion: "campana-crear", nombre: "Ya estaba", filas: [{ nombre: "Hugo", empresa: "Otra razón social", telefono: "2221110006" }] });
+  await api("", { accion: "campana-enviar", id: r.json.campana.id });
+  assert.equal(await camp.enviarCampana(r.json.campana.id, SITIO, { pausaMs: 0 }), "terminada");
+  let ficha = (await api(`?vista=prospecto&id=${id}`)).json.prospecto;
+  assert.deepEqual([ficha.etapa, ficha.waId, ficha.fuente], ["contactado", "5212221110006", "calle"], "el envío se anota en el prospecto que ya existía, como antes");
+  assert.ok(ficha.actividad.some((a: any) => /Se le mandó el mensaje de presentación \(campaña «Ya estaba»\)/.test(a.texto)));
+  const W = "5212221110006";
+  await post(payloadMensajes(W, [{ id: "wamid.hugo-1", type: "button", button: { text: "Quiero precios" } }], "Hugo P"));
+  assert.equal(await responder(W, "wamid.hugo-1", SITIO, { esperaMs: 0 }), "respondido");
+  assert.match(claudeReqs.at(-1).system[1].text, /Datos del prospecto ya registrados: nombre: Hugo Paz; empresa: Fletes Paz/, "la IA usa la ficha del embudo, no la lista");
+  const mismos = (await api("?vista=crm")).json.prospectos.filter((x: any) => x.telefono === "2221110006");
+  assert.deepEqual(mismos.map((x: any) => [x.id, x.fuente, x.empresa]), [[id, "calle", "Fletes Paz"]], "no se duplica ni se le cambian los datos");
+  assert.equal((await conv.leer(W))!.prospecto, id);
+});
+
+await prueba("campaña: a quien se le mandó antes de este cambio también entra con los datos de la lista", async () => {
+  const r = await api("", { accion: "campana-crear", nombre: "De antes", filas: [{ nombre: "", empresa: "Grúas del Sur", telefono: "2221110007", municipio: "Atlixco" }] });
+  await api("", { accion: "campana-enviar", id: r.json.campana.id });
+  assert.equal(await camp.enviarCampana(r.json.campana.id, SITIO, { pausaMs: 0 }), "terminada");
+  // Así quedaba guardado antes: solo el nombre de la campaña, sin la empresa ni el municipio.
+  await util.almacen().setJSON("contactado/2221110007", { campana: "De antes", ts: new Date().toISOString() });
+  const W = "5212221110007";
+  await post(payloadMensajes(W, [{ id: "wamid.gruas-1", type: "button", button: { text: "Quiero precios" } }], "Beto"));
+  assert.equal(await responder(W, "wamid.gruas-1", SITIO, { esperaMs: 0 }), "respondido");
+  assert.match(claudeReqs.at(-1).system[1].text, /de la lista de la campaña\): empresa: Grúas del Sur; municipio: Atlixco\./);
+  const p = (await api("?vista=crm")).json.prospectos.find((x: any) => x.telefono === "2221110007");
+  assert.deepEqual([p.fuente, p.nombre, p.empresa], ["campana", "Beto", "Grúas del Sur"], "sin persona en la lista se queda el nombre del perfil, con la empresa de la lista");
+});
+
+await prueba("limpieza: saca del embudo a los que solo entraron por la lista de una campaña y deja a los demás", async () => {
+  // Cinco prospectos como los dejaban antes las campañas: alta de lista, sin vendedor y con las notas de la campaña…
+  const viejos = [
+    ["2223330001", "Vieja Uno"],
+    ["2223330002", "Vieja Dos"],
+    ["2223330003", "Con nota del equipo"],
+    ["2223330004", "Con siguiente paso"],
+    ["2223330005", "Ya contestó"],
+  ];
+  const store = util.almacen();
+  const ids: Record<string, string> = {};
+  for (const [telefono, empresa] of viejos) {
+    const alta = await api("", { accion: "prospecto-alta", datos: { empresa, telefono, fuente: "campana" } });
+    assert.equal(alta.status, 200, JSON.stringify(alta.json));
+    const id = (ids[telefono] = alta.json.prospecto.id);
+    const p: any = await store.get(`crm/p/${id}`, { type: "json" });
+    assert.equal(p.vendedor, "");
+    p.actividad = [{ ts: p.creado, quien: "Equipo", texto: "Agregado de la lista de la campaña «Denue 500»." }];
+    if (telefono !== "2223330001") p.actividad.push({ ts: p.creado, quien: "Campaña", texto: "Se le mandó el mensaje de presentación (campaña «Denue 500»)." }, { ts: p.creado, quien: "Campaña", texto: "Pasó a Contactado." });
+    // …y tres que ya no están intactos: nota del equipo, siguiente paso, o ya contestó por WhatsApp.
+    if (telefono === "2223330003") p.actividad.push({ ts: p.creado, quien: "Yared Del Castillo", texto: "Le llamé, pide que le marquen en enero." });
+    await store.setJSON(`crm/p/${id}`, p);
+  }
+  assert.equal((await api("", { accion: "prospecto-editar", id: ids["2223330004"], siguiente: { fecha: "2027-01-15", texto: "Marcarle" } })).status, 200);
+  await conv.actualizar("522223330005", (c) => {
+    c = c || conv.nueva("522223330005");
+    c.mensajes.push({ id: "wamid.vieja-5", rol: "cliente", texto: "¿Qué precio tiene?", ts: new Date().toISOString() });
+    return c;
+  });
+  // Solo dirección (clave general): un vendedor no puede.
+  env.CLAVES_VENDEDORES = "yared:clave-yared-456";
+  const comoVendedor = await apiCon("clave-yared-456", "", { accion: "campana-limpiar-embudo", aplicar: true });
+  delete env.CLAVES_VENDEDORES;
+  assert.equal(comoVendedor.status, 403);
+  const antes = (await api("?vista=crm")).json.prospectos;
+  const campanasAntes = JSON.stringify((await api("?vista=campanas")).json.campanas);
+  const cuenta = await api("", { accion: "campana-limpiar-embudo" });
+  assert.deepEqual([cuenta.status, cuenta.json.cuantos, cuenta.json.aplicado], [200, 2, false], "primero solo cuenta");
+  assert.equal((await api("?vista=crm")).json.prospectos.length, antes.length, "contar no saca a nadie");
+  const hecho = await api("", { accion: "campana-limpiar-embudo", aplicar: true });
+  assert.deepEqual([hecho.json.cuantos, hecho.json.aplicado], [2, true]);
+  const quedan = (await api("?vista=crm")).json.prospectos;
+  assert.equal(quedan.length, antes.length - 2);
+  assert.deepEqual(quedan.filter((x: any) => /^222333000/.test(x.telefono)).map((x: any) => x.telefono).sort(), ["2223330003", "2223330004", "2223330005"], "se quedan el de la nota del equipo, el del siguiente paso y el que ya contestó");
+  assert.equal(await store.get(`crm/p/${ids["2223330001"]}`, { type: "json" }), null);
+  // Los que contestaron una campaña (fuente «Lista de campaña», con vendedor) y los demás prospectos se quedan.
+  for (const tel of ["2221110001", "2221110006", "2221110007", "2225551234"]) assert.ok(quedan.some((x: any) => x.telefono === tel), `se queda ${tel}`);
+  // No toca las campañas ni las conversaciones.
+  assert.equal(JSON.stringify((await api("?vista=campanas")).json.campanas), campanasAntes);
+  assert.ok((await conv.leer("5212221110001"))!.mensajes.length > 1);
+  assert.equal((await api("", { accion: "campana-limpiar-embudo", aplicar: true })).json.cuantos, 0, "la segunda vez ya no hay nada que sacar");
 });
 
 await prueba("campaña: límite diario y error de plantilla pausan el envío", async () => {

@@ -7,11 +7,11 @@
 //   IA_RESPUESTA_SEG  segundos mínimos entre el mensaje del cliente y la respuesta, para un ritmo natural (15)
 
 import { AGENCIA } from "./agencia.mts";
-import { darDeBaja } from "./campanas.mts";
+import { contactoDeCampana, darDeBaja } from "./campanas.mts";
 import { correoPorProspecto, enviarAviso } from "./aviso.mts";
 import { ADJUNTABLES, armarHistorial, pedirRespuesta, type Adjunto, type MensajeClaude } from "./claude.mts";
 import { actualizar, leer, nueva, pausada, pendientes, type Conversacion } from "./conversacion.mts";
-import { contextoPerfil, desdeWhatsApp, leerProspecto, perfilDesdeIA, type Prospecto } from "./crm.mts";
+import { buscarPorTelefono, contextoDeLista, contextoPerfil, desdeWhatsApp, leerProspecto, perfilDesdeIA, type Prospecto } from "./crm.mts";
 import { contextoDinamico, SYSTEM_PROMPT } from "./prompt.mts";
 import { contenidoAsignacion, contenidoPush, enviarPush, enviarPushVendedor } from "./push.mts";
 import {
@@ -70,7 +70,11 @@ export async function responder(
   }
 
   // Datos del prospecto que ya están en el CRM, para que la IA no vuelva a preguntarlos.
-  const prospectoActual = conv.prospecto ? await leerProspecto(conv.prospecto).catch(() => null) : null;
+  // Si la conversación todavía no está ligada, se busca por teléfono (alguien pudo haberlo pasado al embudo antes).
+  const idProspecto = conv.prospecto || (await buscarPorTelefono(waId).catch(() => null))?.id;
+  const prospectoActual = idProspecto ? await leerProspecto(idProspecto).catch(() => null) : null;
+  // Contacto de campaña que todavía no está en el embudo: la IA sabe de qué empresa es por la lista.
+  const deLista = prospectoActual ? null : await contactoDeCampana(conv).catch(() => null);
 
   const ahora = new Date();
   const variable = contextoDinamico(ahora, {
@@ -81,7 +85,7 @@ export async function responder(
     folios: conv.folios,
     primerMensaje: !conv.mensajes.some((m) => m.rol !== "cliente" && !m.auto),
     campana: conv.mensajes.some((m) => m.tipo === "plantilla"),
-    perfil: prospectoActual ? contextoPerfil(prospectoActual) : undefined,
+    perfil: prospectoActual ? contextoPerfil(prospectoActual) : deLista ? contextoDeLista(deLista) : undefined,
   });
   let historial: MensajeClaude[] = armarHistorial(conv, adjuntos);
 
@@ -145,17 +149,22 @@ export async function responder(
   }
 
   // CRM: cada conversación que atiende la IA es un prospecto; la primera vez se asigna por turno a un vendedor.
+  // Quien contesta una campaña entra aquí, con los datos que traía la lista.
   const perfilIA = marcadores(texto, "PERFIL").reduce((a, x) => (x && typeof x === "object" ? { ...a, ...perfilDesdeIA(x) } : a), {});
   const solVentas = reg?.ok ? reg.sol : null;
   let crm: { prospecto: Prospecto; nuevo: boolean; asignado?: boolean } | null = null;
+  // Quien pide que ya no le escriban y todavía no está en el embudo no entra por eso (solo se da de baja de campañas).
+  const idEnEmbudo = actual?.prospecto || conv.prospecto || prospectoActual?.id;
+  const soloBaja = !!reg?.ok && PIDE_BAJA.test(reg.sol.resumen) && !idEnEmbudo;
   try {
-    crm = await desdeWhatsApp({
+    if (!soloBaja) crm = await desdeWhatsApp({
       waId,
       nombrePerfil: actual?.nombre || conv.nombre,
       origen: actual?.origen || conv.origen,
       perfil: perfilIA,
       sol: solVentas,
-      idConocido: actual?.prospecto || conv.prospecto,
+      idConocido: idEnEmbudo,
+      lista: deLista,
     });
   } catch (err) {
     console.error("No se pudo actualizar el CRM", err);
@@ -183,13 +192,16 @@ export async function responder(
     if (solVentas && crm?.prospecto.vendedor) reg.sol.vendedor = crm.prospecto.vendedor;
     await avisar(reg.sol, sitio);
     // Si pidió que ya no le escriban, no vuelve a recibir campañas (la IA ya se lo confirmó).
-    if (/pidi[oó] baja/i.test(reg.sol.resumen)) await darDeBaja(waId, "Pidió baja en la conversación", false);
+    if (PIDE_BAJA.test(reg.sol.resumen)) await darDeBaja(waId, "Pidió baja en la conversación", false);
   } else if ((crm?.nuevo || crm?.asignado) && crm.prospecto.vendedor) {
     // Prospecto nuevo sin solicitud todavía: aviso solo al vendedor que le tocó (con solicitud, el aviso del área ya dice a quién le toca).
     await enviarPushVendedor(crm.prospecto.vendedor, contenidoAsignacion(crm.prospecto, sitio), sitio);
   }
   return ids.length ? "respondido" : "no-enviado";
 }
+
+/** La IA anota así en el resumen de la solicitud que la persona pidió no recibir más mensajes. */
+const PIDE_BAJA = /pidi[oó] baja/i;
 
 /** Si el texto trae un marcador SOLICITUD válido, guarda la solicitud. */
 async function registrar(texto: string, conv: Conversacion): Promise<Registro | null> {
